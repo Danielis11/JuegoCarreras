@@ -1,0 +1,43 @@
+Binaries/
+DerivedDataCache/
+Intermediate/
+Saved/
+.vs/
+.idea/
+*.sln
+*.VC.db
+*.opensdf
+*.opendb
+*.sdf
+*.suo
+*.xcodeproj
+*.xcworkspace
+Plugins/*/Binaries/
+Plugins/*/Intermediate/
+
+# Juego empaquetado (se genera con RunUAT, ver README)
+Empaquetado/
+
+# Modelos de origen y conversiones (pesados y de terceros)
+Importar/
+
+# Contenido de terceros (packs del Marketplace / modelos descargados): no se sube
+Content/Catalunya/
+Content/Collections/
+Content/Deko_MatrixDemo/
+Content/Developers/
+Content/DriftTrack/
+Content/F1/
+Content/LevelPrototyping/
+Content/StarterContent/
+Content/Track/
+Content/VehicleVarietyPack/
+Content/VehicleVarietyVol2/
+Content/Vehicles/
+
+# Blender
+*.blend1
+__pycache__/
+
+# Generado al empaquetar
+Build/Windows/FileOpenOrder/
