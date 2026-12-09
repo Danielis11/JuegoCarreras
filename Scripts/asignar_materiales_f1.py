@@ -6,7 +6,7 @@ out = open(os.path.join(unreal.Paths.project_saved_dir(), "asignar_materiales_f1
 def normal(n):
     return re.sub(r"[^a-z0-9]", "", str(n).lower())
 
-for carpeta, nombre in [("Audi", "F1_Audi"), ("RB22", "F1_RB22"), ("Concept", "F1_Concept"), ("Ferrari", "F1_Ferrari"), ("W17", "F1_W17"), ("AMR23", "F1_AMR23"), ("Generico", "F1_Generico")]:
+for carpeta, nombre in [("Audi", "F1_Audi"), ("RB22", "F1_RB22"), ("Concept", "F1_Concept"), ("Ferrari", "F1_Ferrari"), ("W17", "F1_W17"), ("AMR23", "F1_AMR23"), ("Generico", "F1_Generico"), ("Cadillac", "F1_Cadillac"), ("Alpine", "F1_Alpine"), ("McLaren", "F1_McLaren")]:
     pbr = {}
     for ruta in EAL.list_assets("/Game/F1/%s/GLTF" % carpeta, recursive=True, include_folder=False):
         d = EAL.find_asset_data(ruta)

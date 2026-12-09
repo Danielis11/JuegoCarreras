@@ -1,4 +1,7 @@
 #include "Vehiculos/CarreraVehiculo.h"
+#include "Core/AjustesJuego.h"
+#include "Core/Medidor.h"
+#include "Carrera/CarreraGameMode.h"
 #include "Core/CarreraGameInstance.h"
 #include "Vehiculos/CarreraRuedas.h"
 
@@ -136,8 +139,12 @@ ACarreraVehiculo::ACarreraVehiculo()
 	Mov->EngineSetup.TorqueCurve.GetRichCurve()->AddKey(1890.f, 500.f);
 	Mov->EngineSetup.TorqueCurve.GetRichCurve()->AddKey(5730.f, 400.f);
 
+	// Sin "marcha atras como freno" de Chaos: en UE 5.3 mete la reversa al tocar el freno a cualquier velocidad
+	// (freno siempre al 100 %) y al volver a acelerar pone 1.a aunque se vaya a 200 km/h: tirones en cada frenada.
+	// La marcha atras la gestiona ActualizarMarchaAtras(), solo con el coche casi parado.
+	Mov->bReverseAsBrake = false;
 	Mov->TransmissionSetup.bUseAutomaticGears = true;
-	Mov->TransmissionSetup.bUseAutoReverse = true;
+	Mov->TransmissionSetup.bUseAutoReverse = false;
 	Mov->TransmissionSetup.FinalRatio = 2.81f;
 	Mov->TransmissionSetup.ChangeUpRPM = 6000.f;
 	Mov->TransmissionSetup.ChangeDownRPM = 2000.f;
@@ -177,15 +184,25 @@ void ACarreraVehiculo::BeginPlay()
 
 void ACarreraVehiculo::Tick(float DeltaSeconds)
 {
+	Medidor::FTramo TramoMedidor(Medidor::Coches);
 	Super::Tick(DeltaSeconds);
+	if (bEnRepeticion)
+	{
+		return;
+	}
 
 	if (!bEsBot && IsLocallyControlled())
 	{
 		ActualizarCamara(DeltaSeconds);
+		ActualizarAyudaFrenada();
 		if (bCambioManual)
 		{
 			ActualizarCambioManual();
 		}
+	}
+	if (!bCambioManual)
+	{
+		ActualizarMarchaAtras();
 	}
 
 	// Red de seguridad: si el coche se sale del mapa y cae, vuelve al ultimo checkpoint
@@ -268,6 +285,8 @@ void ACarreraVehiculo::CrearEntradaPorDefecto()
 	if (!AccionNeumaticoBlando) { AccionNeumaticoBlando = CrearAccion(TEXT("IA_NeumaticoBlando"), EInputActionValueType::Boolean); }
 	if (!AccionNeumaticoMedio)  { AccionNeumaticoMedio  = CrearAccion(TEXT("IA_NeumaticoMedio"),  EInputActionValueType::Boolean); }
 	if (!AccionNeumaticoDuro)   { AccionNeumaticoDuro   = CrearAccion(TEXT("IA_NeumaticoDuro"),   EInputActionValueType::Boolean); }
+	if (!AccionNeumaticoIntermedio) { AccionNeumaticoIntermedio = CrearAccion(TEXT("IA_NeumaticoIntermedio"), EInputActionValueType::Boolean); }
+	if (!AccionNeumaticoLluvia) { AccionNeumaticoLluvia = CrearAccion(TEXT("IA_NeumaticoLluvia"), EInputActionValueType::Boolean); }
 	if (!AccionSubirMarcha)  { AccionSubirMarcha  = CrearAccion(TEXT("IA_SubirMarcha"),  EInputActionValueType::Boolean); }
 	if (!AccionBajarMarcha)  { AccionBajarMarcha  = CrearAccion(TEXT("IA_BajarMarcha"),  EInputActionValueType::Boolean); }
 	if (!AccionCambioManual) { AccionCambioManual = CrearAccion(TEXT("IA_CambioManual"), EInputActionValueType::Boolean); }
@@ -285,15 +304,33 @@ void ACarreraVehiculo::CrearEntradaPorDefecto()
 
 		Ctx->MapKey(AccionAcelerar, EKeys::W);
 		if (bFlechas) { Ctx->MapKey(AccionAcelerar, EKeys::Up); }
-		Ctx->MapKey(AccionAcelerar, EKeys::Gamepad_RightTriggerAxis);
+		// mandos genericos: zona muerta pequena en gatillos (no aceleran ni frenan solos si no vuelven a 0)
+		auto ZonaMuerta = [Ctx](float Baja, float Alta)
+		{
+			UInputModifierDeadZone* Z = NewObject<UInputModifierDeadZone>(Ctx);
+			Z->LowerThreshold = Baja;
+			Z->UpperThreshold = Alta;
+			Z->Type = EDeadZoneType::Axial;
+			return Z;
+		};
+		Ctx->MapKey(AccionAcelerar, EKeys::Gamepad_RightTriggerAxis).Modifiers.Add(ZonaMuerta(0.05f, 0.97f));
 
 		Ctx->MapKey(AccionFrenar, EKeys::S);
 		if (bFlechas) { Ctx->MapKey(AccionFrenar, EKeys::Down); }
-		Ctx->MapKey(AccionFrenar, EKeys::Gamepad_LeftTriggerAxis);
+		Ctx->MapKey(AccionFrenar, EKeys::Gamepad_LeftTriggerAxis).Modifiers.Add(ZonaMuerta(0.05f, 0.97f));
 
 		Ctx->MapKey(AccionDireccion, EKeys::D);
 		if (bFlechas) { Ctx->MapKey(AccionDireccion, EKeys::Right); }
-		Ctx->MapKey(AccionDireccion, EKeys::Gamepad_LeftX);
+		{
+			// stick: zona muerta contra la deriva y curva suave (en recta a 300 km/h un toque no te tira al muro)
+			FEnhancedActionKeyMapping& Stick = Ctx->MapKey(AccionDireccion, EKeys::Gamepad_LeftX);
+			Stick.Modifiers.Add(ZonaMuerta(0.12f, 0.98f));
+			UInputModifierResponseCurveExponential* Curva = NewObject<UInputModifierResponseCurveExponential>(Ctx);
+			// sensibilidad (ajustes de controles): mas sensible = curva menos pronunciada
+			const float Sens = AjustesJuego::Get(AjustesJuego::EOpcion::Sensibilidad) / 10.f;
+			Curva->CurveExponent = FVector(FMath::Clamp(1.3f / Sens, 0.8f, 2.4f), 1.f, 1.f);
+			Stick.Modifiers.Add(Curva);
+		}
 		Ctx->MapKey(AccionDireccion, EKeys::A).Modifiers.Add(NewObject<UInputModifierNegate>(Ctx));
 		if (bFlechas) { Ctx->MapKey(AccionDireccion, EKeys::Left).Modifiers.Add(NewObject<UInputModifierNegate>(Ctx)); }
 
@@ -333,6 +370,11 @@ void ACarreraVehiculo::CrearEntradaPorDefecto()
 		Ctx->MapKey(AccionNeumaticoMedio, EKeys::Gamepad_DPad_Up);
 		Ctx->MapKey(AccionNeumaticoDuro, EKeys::Three);
 		Ctx->MapKey(AccionNeumaticoDuro, EKeys::Gamepad_DPad_Right);
+		// gomas de lluvia en el stick derecho (libre): empujarlo a la izquierda / derecha
+		Ctx->MapKey(AccionNeumaticoIntermedio, EKeys::Four);
+		Ctx->MapKey(AccionNeumaticoIntermedio, EKeys::Gamepad_RightStick_Left);
+		Ctx->MapKey(AccionNeumaticoLluvia, EKeys::Five);
+		Ctx->MapKey(AccionNeumaticoLluvia, EKeys::Gamepad_RightStick_Right);
 
 		ContextoEntrada = Ctx;
 	}
@@ -392,6 +434,8 @@ void ACarreraVehiculo::SetupPlayerInputComponent(UInputComponent* PlayerInputCom
 	EIC->BindAction(AccionNeumaticoBlando, ETriggerEvent::Started, this, &ACarreraVehiculo::PulsarBlando);
 	EIC->BindAction(AccionNeumaticoMedio, ETriggerEvent::Started, this, &ACarreraVehiculo::PulsarMedio);
 	EIC->BindAction(AccionNeumaticoDuro, ETriggerEvent::Started, this, &ACarreraVehiculo::PulsarDuro);
+	EIC->BindAction(AccionNeumaticoIntermedio, ETriggerEvent::Started, this, &ACarreraVehiculo::PulsarIntermedio);
+	EIC->BindAction(AccionNeumaticoLluvia, ETriggerEvent::Started, this, &ACarreraVehiculo::PulsarLluvia);
 	EIC->BindAction(AccionSubirMarcha, ETriggerEvent::Started, this, &ACarreraVehiculo::PulsarSubir);
 	EIC->BindAction(AccionBajarMarcha, ETriggerEvent::Started, this, &ACarreraVehiculo::PulsarBajar);
 	EIC->BindAction(AccionCambioManual, ETriggerEvent::Started, this, &ACarreraVehiculo::PulsarCambioManual);
@@ -413,16 +457,38 @@ void ACarreraVehiculo::Frenar(const FInputActionValue& Valor)
 	AplicarPedales();
 }
 
+void ACarreraVehiculo::ConducirAutomatico(float Gas, float Freno, float Dir)
+{
+	UChaosVehicleMovementComponent* Mov = GetVehicleMovementComponent();
+	if (Mov->GetTargetGear() < 0 || Mov->GetCurrentGear() < 0)
+	{
+		Mov->SetTargetGear(1, true);
+	}
+	Mov->SetThrottleInput(Gas);
+	Mov->SetBrakeInput(Freno);
+	Mov->SetSteeringInput(Dir);
+	Mov->SetHandbrakeInput(false);
+}
+
 void ACarreraVehiculo::AplicarPedales()
 {
-	const bool bBloqueado = bCarreraTerminada || !bPuedeConducir;
+	if (bVueltaHonor)
+	{
+		return;   // lo conduce el GameMode
+	}
+	// los bots siguen rodando despues de la meta (vuelta de honor); los jugadores pasan a bVueltaHonor
+	const bool bBloqueado = (bCarreraTerminada && !bEsBot) || !bPuedeConducir;
 	float Gas = (bBloqueado || bCorteInyeccion) ? 0.f : EntradaGas;
+	// ayuda a la frenada (accesibilidad): frena por el jugador y levanta el gas antes de las curvas
+	const float Freno = FMath::Max(EntradaFreno, AyudaFreno);
+	Gas *= 1.f - FMath::Clamp(AyudaFreno * 2.f, 0.f, 1.f);
 	if (LimiteVelocidadKmh > 0.f && GetVelocidadKmh() > LimiteVelocidadKmh)
 	{
 		Gas = 0.f;
 	}
+	Gas *= FactorTraccion;
 	UChaosVehicleMovementComponent* Mov = GetVehicleMovementComponent();
-	if (bCambioManual && Mov->GetCurrentGear() < 0)
+	if (Mov->GetCurrentGear() < 0 || Mov->GetTargetGear() < 0)
 	{
 		// en marcha atras manual: S acelera hacia atras y W frena
 		Mov->SetThrottleInput(bBloqueado ? 0.f : EntradaFreno);
@@ -431,7 +497,51 @@ void ACarreraVehiculo::AplicarPedales()
 	else
 	{
 		Mov->SetThrottleInput(Gas);
-		Mov->SetBrakeInput(EntradaFreno);
+		Mov->SetBrakeInput(Freno);
+	}
+}
+
+void ACarreraVehiculo::ActualizarAyudaFrenada()
+{
+	const float Antes = AyudaFreno;
+	AyudaFreno = 0.f;
+	ACarreraGameMode* GM = GetWorld()->GetAuthGameMode<ACarreraGameMode>();
+	if (!AjustesJuego::Get(AjustesJuego::EOpcion::AyudaFrenada) || !GM || !bPuedeConducir || bCarreraTerminada || LimiteVelocidadKmh > 0.f)
+	{
+		if (Antes > 0.f) { AplicarPedales(); }
+		return;
+	}
+	const TArray<FVector>& T = GM->GetTrazado();
+	const TArray<float>& VelT = GM->GetVelocidadesTrazado();
+	const TArray<float>& Dist = GM->GetDistanciasTrazado();
+	const int32 N = T.Num();
+	if (N < 10 || VelT.Num() != N || Dist.Num() != N)
+	{
+		return;
+	}
+	IndiceAyuda = GM->PuntoTrazadoCercano(GetActorLocation(), IndiceAyuda);
+	const float V = GetVelocity().Size2D();
+	// velocidad maxima con la que aun se frena a tiempo para cada punto de delante (deceleracion ~2,6 g)
+	constexpr float Frenada = 2600.f;
+	const float Alcance = V * V / (2.f * Frenada) + 3000.f;
+	float Objetivo = TNumericLimits<float>::Max();
+	const float Largo = GM->GetLongitudVuelta();
+	for (int32 k = 1; k < N; ++k)
+	{
+		const int32 i = (IndiceAyuda + k) % N;
+		float D = Dist[i] - Dist[IndiceAyuda];
+		if (D < 0.f) { D += Largo; }
+		if (D > Alcance) { break; }
+		const float Vi = VelT[i] * 0.97f;
+		Objetivo = FMath::Min(Objetivo, FMath::Sqrt(Vi * Vi + 2.f * Frenada * D));
+	}
+	if (V > Objetivo)
+	{
+		AyudaFreno = FMath::Clamp((V - Objetivo) / 600.f + 0.25f, 0.f, 1.f);
+	}
+	if (AyudaFreno > 0.f || Antes > 0.f)
+	{
+		AplicarPedales();
 	}
 }
 
@@ -539,6 +649,32 @@ void ACarreraVehiculo::ActualizarCambioManual()
 	AplicarPedales();
 }
 
+void ACarreraVehiculo::ActualizarMarchaAtras()
+{
+	// cambio automatico: la reversa solo entra parado y frenando; se sale al acelerar
+	UChaosVehicleMovementComponent* Mov = GetVehicleMovementComponent();
+	if (!Mov)
+	{
+		return;
+	}
+	const int32 Marcha = Mov->GetTargetGear();
+	const float Velocidad = Mov->GetForwardSpeed(); // cm/s
+	if (Marcha >= 0 && EntradaFreno > 0.3f && EntradaGas < 0.1f && FMath::Abs(Velocidad) < 120.f && bPuedeConducir)
+	{
+		Mov->SetTargetGear(-1, true);
+		AplicarPedales();
+	}
+	else if (Marcha < 0 && (EntradaGas > 0.1f || EntradaFreno < 0.05f) && Velocidad > -120.f)
+	{
+		Mov->SetTargetGear(EntradaGas > 0.1f ? 1 : 0, true);
+		AplicarPedales();
+	}
+	else if (Marcha < 0)
+	{
+		AplicarPedales();
+	}
+}
+
 // ---------------------------------------------------------------- Retrovisor
 
 void ACarreraVehiculo::PrepararRetrovisor()
@@ -594,10 +730,13 @@ void ACarreraVehiculo::ActualizarCamara(float DeltaSeconds)
 	const float Kmh = GetVelocidadKmh();
 
 	// persecucion: algo mas de campo de vision a mas velocidad y la camara mira hacia dentro de la curva
-	const float Fov = CampoVisionBase + CampoVisionExtra * FMath::Clamp(Kmh / 300.f, 0.f, 1.f);
+	// accesibilidad: sin movimiento de camara el campo de vision no se abre con la velocidad
+	const float Mov = AjustesJuego::Get(AjustesJuego::EOpcion::MovimientoCamara) ? 1.f : 0.f;
+	const float Fov = CampoVisionBase + (ExtraCampoVision + CampoVisionExtra * FMath::Clamp(Kmh / 300.f, 0.f, 1.f)) * Mov;
 	Camara->SetFieldOfView(FMath::FInterpTo(Camara->FieldOfView, Fov, DeltaSeconds, 2.f));
 	const float Guinada = FMath::RadiansToDegrees(GetMesh()->GetPhysicsAngularVelocityInRadians().Z);
-	const float Objetivo = FMath::Clamp(Guinada * 0.12f, -GiroCamaraEnCurva, GiroCamaraEnCurva) * FMath::Clamp(Kmh / 60.f, 0.f, 1.f);
+	GuinadaSuave = FMath::FInterpTo(GuinadaSuave, Guinada, DeltaSeconds, 4.f);
+	const float Objetivo = FMath::Clamp(GuinadaSuave * 0.12f, -GiroCamaraEnCurva, GiroCamaraEnCurva) * FMath::Clamp(Kmh / 60.f, 0.f, 1.f);
 	FRotator Rot = BrazoCamara->GetRelativeRotation();
 	// mirar atras: la camara de persecucion se da la vuelta (sin suavizado, como en los juegos de carreras)
 	Rot.Yaw = bMirandoAtras ? 180.f : (FMath::Abs(Rot.Yaw) > 90.f ? Objetivo : FMath::FInterpTo(Rot.Yaw, Objetivo, DeltaSeconds, 3.f));
@@ -619,6 +758,10 @@ void ACarreraVehiculo::ActualizarCamara(float DeltaSeconds)
 
 void ACarreraVehiculo::Direccion(const FInputActionValue& Valor)
 {
+	if (bVueltaHonor)
+	{
+		return;
+	}
 	GetVehicleMovementComponent()->SetSteeringInput(Valor.Get<float>());
 }
 
@@ -681,7 +824,7 @@ void ACarreraVehiculo::ColocarCamaraInterior()
 void ACarreraVehiculo::SetModoCamara(int32 Modo)
 {
 	ModoCamara = ((Modo % NumModosCamara) + NumModosCamara) % NumModosCamara;
-	if (!TieneModo(ModoCamara))
+	for (int32 k = 0; k < NumModosCamara && !TieneModo(ModoCamara); ++k)
 	{
 		ModoCamara = (ModoCamara + 1) % NumModosCamara;
 	}
@@ -716,7 +859,7 @@ void ACarreraVehiculo::SetModoCamara(int32 Modo)
 void ACarreraVehiculo::CambiarCamara()
 {
 	int32 Siguiente = (ModoCamara + 1) % NumModosCamara;
-	if (!TieneModo(Siguiente))
+	for (int32 k = 0; k < NumModosCamara && !TieneModo(Siguiente); ++k)
 	{
 		Siguiente = (Siguiente + 1) % NumModosCamara;
 	}
@@ -726,7 +869,7 @@ void ACarreraVehiculo::CambiarCamara()
 void ACarreraVehiculo::CambiarCamaraAtras()
 {
 	int32 Anterior = (ModoCamara + NumModosCamara - 1) % NumModosCamara;
-	if (!TieneModo(Anterior))
+	for (int32 k = 0; k < NumModosCamara && !TieneModo(Anterior); ++k)
 	{
 		Anterior = (Anterior + NumModosCamara - 1) % NumModosCamara;
 	}
@@ -754,8 +897,11 @@ FText ACarreraVehiculo::GetNombreCamara() const
 	{
 		return FText::FromString(TEXT("CÁMARA TECHO"));
 	}
+	// numeracion solo entre las vistas que existen
+	int32 Numero = 0;
+	for (int32 k = 0; k <= ModoCamara; ++k) { Numero += ModoActivo(k) ? 1 : 0; }
 	return FText::Format(FText::FromString(TEXT("CÁMARA {0}  ({1}/{2})")), NombreModoCamara(ModoCamara),
-		FText::AsNumber(ModoCamara + 1), FText::AsNumber(NumModosCamara));
+		FText::AsNumber(Numero), FText::AsNumber(NumModosActivos()));
 }
 
 void ACarreraVehiculo::ConfigurarComoBot()
@@ -771,6 +917,11 @@ void ACarreraVehiculo::ConfigurarComoBot()
 
 void ACarreraVehiculo::VolverAlCheckpoint()
 {
+	// salida de pista o coche atascado: bandera amarilla donde estaba (y a veces safety car)
+	if (ACarreraGameMode* GM = GetWorld() ? GetWorld()->GetAuthGameMode<ACarreraGameMode>() : nullptr)
+	{
+		GM->RegistrarIncidente(this);
+	}
 	FVector Pos = bTieneCheckpoint ? UltimoCheckpoint.GetLocation() : GetActorLocation();
 	const float Yaw = bTieneCheckpoint ? UltimoCheckpoint.Rotator().Yaw : GetActorRotation().Yaw;
 	Pos.Z += 50.f;
@@ -782,6 +933,10 @@ void ACarreraVehiculo::VolverAlCheckpoint()
 
 float ACarreraVehiculo::GetVelocidadKmh() const
 {
+	if (bEnRepeticion)
+	{
+		return KmhRepeticion;
+	}
 	// GetForwardSpeed devuelve cm/s
 	return FMath::Abs(GetVehicleMovementComponent()->GetForwardSpeed()) * 0.036f;
 }

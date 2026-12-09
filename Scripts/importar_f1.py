@@ -31,7 +31,14 @@ COCHES = [  # (carpeta, nombre del asset, glb original)
     ("W17", "F1_W17", "2026_mercedes_w17.glb"),
     ("AMR23", "F1_AMR23", "aston_martin_f1_amr23_2023.glb"),
     ("Generico", "F1_Generico", "f1_2022_generic.glb"),
+    ("Cadillac", "F1_Cadillac", "2026_cadillac_mac-26.glb"),
+    ("Alpine", "F1_Alpine", "2025_alpine_a525.glb"),
+    ("McLaren", "F1_McLaren", "gulf_mclaren_f1_2022_car.glb"),
 ]
+# F1_SOLO=Cadillac[,Otro]: importa solo esos coches sin borrar los demas (reutiliza el esqueleto comun)
+SOLO = [c for c in os.environ.get("F1_SOLO", "").split(",") if c]
+if SOLO:
+    COCHES = [c for c in COCHES if c[0] in SOLO]
 
 
 def normal(n):
@@ -90,10 +97,16 @@ def materiales_en(carpeta):
 
 try:
     # Se rehace todo desde cero (los .fbx/.glb de Importar/F1 son la fuente)
-    if EAL.does_directory_exist("/Game/F1"):
+    esqueleto = None
+    if SOLO:
+        for carpeta, _, _ in COCHES:
+            if EAL.does_directory_exist("/Game/F1/" + carpeta):
+                EAL.delete_directory("/Game/F1/" + carpeta)
+        esqueleto = unreal.load_asset("/Game/F1/Audi/F1_Audi").get_editor_property("skeleton")
+        w("Solo %s, esqueleto %s" % (SOLO, esqueleto.get_path_name()))
+    elif EAL.does_directory_exist("/Game/F1"):
         EAL.delete_directory("/Game/F1")
         w("Borrado /Game/F1 anterior")
-    esqueleto = None
     for carpeta, nombre, glb in COCHES:
         destino = "/Game/F1/" + carpeta
         fbx = os.path.join(DIR_F1, "fbx", nombre + ".fbx")

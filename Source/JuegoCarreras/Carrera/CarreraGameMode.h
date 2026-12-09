@@ -6,6 +6,7 @@
 
 class ACarreraVehiculo;
 class ACarreraCheckpoint;
+class AZonaPits;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FAlDarSalida);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FAlEmpezarCarrera, ACarreraVehiculo*, Vehiculo);
@@ -66,9 +67,25 @@ public:
 
 	/** Linea central del circuito (puntos cada ~5 m, en orden de carrera). Para el minimapa y los bots. */
 	const TArray<FVector>& GetTrazado() const { return Trazado; }
+	// ---- banderas y safety car
+	/** Limite de velocidad (km/h) que impone el safety car a este coche (0 = ninguno). */
+	float GetLimiteSafetyCarKmh(const ACarreraVehiculo* V) const;
+	/** true si hay bandera amarilla en el tramo que el coche tiene delante (OutDistancia: metros hasta ella). */
+	bool HayAmarilla(const ACarreraVehiculo* V, float* OutDistancia = nullptr) const;
+	/** 0 nada, 1 safety car en pista, 2 entra en boxes, 3 bandera verde (unos segundos). */
+	int32 GetEstadoSafetyCar() const { return EstadoSC; }
+	/** Coche que se ha quedado tirado, se ha salido o ha tenido que volver a pista: bandera amarilla (y quiza safety car). */
+	void RegistrarIncidente(ACarreraVehiculo* V);
+	void DesplegarSafetyCar();
+	/** Grabacion y repeticion de la carrera con camaras de TV. */
+	class AReproductorCarrera* GetReproductor() const { return Reproductor; }
 
 	/** Distancia acumulada (cm) de cada punto del trazado. */
 	const TArray<float>& GetDistanciasTrazado() const { return DistanciaTrazado; }
+	/** Longitud de una vuelta por el trazado (cm). */
+	float GetLongitudVuelta() const { return Trazado.Num() > 1 ? DistanciaTrazado.Last() + FVector::Dist2D(Trazado[0], Trazado.Last()) : 0.f; }
+	/** Distancia recorrida (cm) desde la salida, sumando las vueltas completas (para los sectores del HUD). */
+	float GetProgresoPublico(const ACarreraVehiculo* Vehiculo) const { return GetProgreso(Vehiculo); }
 
 	/** Velocidad maxima (cm/s) a la que un bot puede pasar por cada punto del trazado (curvas y frenadas). */
 	const TArray<float>& GetVelocidadesTrazado() const { return VelocidadTrazado; }
@@ -80,6 +97,8 @@ public:
 
 	/** Linea central del carril de boxes (de la entrada a la salida). Vacio si el mapa no tiene. */
 	const TArray<FVector>& GetCarrilBoxes() const { return CarrilBoxes; }
+	/** Box propio del coche (se reparte la primera vez que se pide; compañeros de equipo juntos). */
+	AZonaPits* GetBoxDe(const ACarreraVehiculo* Vehiculo);
 
 	/** true si la posicion esta en el carril de boxes (fuera de la pista). */
 	bool EstaEnCarrilBoxes(const FVector& Posicion) const;
@@ -97,6 +116,11 @@ public:
 
 	/** Distancia (cm) y sentido (-1 izquierda, 1 derecha) de la proxima curva fuerte delante del coche. false si no hay ninguna cerca. */
 	bool GetProximaCurva(const ACarreraVehiculo* Vehiculo, float& OutDistancia, int32& OutSentido, float& OutAngulo, int32* OutNumero = nullptr) const;
+
+	/** Guia de frenada sobre el perfil de velocidades del trazado: distancia (cm) hasta donde hay que
+	 *  empezar a frenar (-1 si no hace falta en los proximos 400 m), velocidad de la curva (km/h) y
+	 *  exceso = velocidad actual / velocidad recomendada aqui (> 1: ya deberias ir frenando). */
+	bool GetGuiaFrenada(const ACarreraVehiculo* Vehiculo, float& OutDistFreno, float& OutVelCurvaKmh, float& OutExceso) const;
 
 	/** Coches en carrera ordenados por posicion (1.o primero). */
 	void GetClasificacion(TArray<ACarreraVehiculo*>& Out) const;
@@ -138,6 +162,10 @@ private:
 
 	void DarSalida();
 	void ColocarBoxes();
+	/** Un box por coche a lo largo del carril de boxes (sustituye al box unico). */
+	void CrearBoxesEquipos();
+	UPROPERTY() TArray<TObjectPtr<AZonaPits>> BoxesEquipos;
+	int32 BoxesReservadosJugadores = 0;
 	void CrearSegundoJugador();
 	void CrearBots();
 	void CalcularVelocidades();
@@ -149,11 +177,28 @@ private:
 
 	/** Muro solido entre el carril de boxes y la pista (no se puede atravesar ni cortar por boxes). */
 	void CrearMuroBoxes();
+	void DespejarCarrilBoxes();
+	/** Campeonato: al cruzar la meta el jugador, guarda la parrilla (clasificacion) o los puntos (carrera). */
+	void ApuntarCampeonato(ACarreraVehiculo* Jugador);
 	float GetProgreso(const ACarreraVehiculo* Vehiculo) const;
 	static int32 IndiceJugador(const AController* Controlador);
 
 	/** Linea central muestreada y, por cada punto, la distancia acumulada (cm). */
 	TArray<FVector> Trazado;
+	UPROPERTY() TObjectPtr<class AReproductorCarrera> Reproductor;
+	void ActualizarBanderas(float Dt);
+	int32 IndiceTrazadoPorDistancia(float D) const;
+	struct FAmarilla { float Distancia; float Fin; };
+	TArray<FAmarilla> Amarillas;
+	TMap<TWeakObjectPtr<ACarreraVehiculo>, float> TiempoParado;
+	TMap<TWeakObjectPtr<ACarreraVehiculo>, float> LimitesSC;
+	UPROPERTY() TObjectPtr<class ASafetyCar> SafetyCar;
+	int32 EstadoSC = 0;
+	float FinEstadoSC = 0.f;
+	float ProgresoSC = 0.f;        // en el mismo "espacio" que GetProgreso (cm desde la salida)
+	float VelocidadSC = 0.f;       // cm/s
+	int32 SafetyCarsUsados = 0;
+	float DesplegarEn = -1.f;
 	TArray<float> DistanciaTrazado;
 	TArray<float> VelocidadTrazado;
 	TArray<FVector> CarrilBoxes;

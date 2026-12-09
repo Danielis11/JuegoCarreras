@@ -79,6 +79,7 @@ int32 UVelocimetroWidget::NativePaint(const FPaintArgs& Args, const FGeometry& G
 	const float R = Lado * 0.5f - 4.f;
 	const float Escala = Lado / 260.f;
 	const FPaintGeometry Todo = Geo.ToPaintGeometry();
+	const float Ahora = GetWorld() ? GetWorld()->GetRealTimeSeconds() : 0.f;
 
 	auto Caja2D = [&](const FVector2D& Centro, const FVector2D& Medida, const FSlateBrush* Pincel, const FLinearColor& Color, int32 L)
 	{
@@ -86,115 +87,86 @@ int32 UVelocimetroWidget::NativePaint(const FPaintArgs& Args, const FGeometry& G
 			Pincel, ESlateDrawEffect::None, Color);
 	};
 	const TSharedRef<FSlateFontMeasure> Medir = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
-	auto Texto = [&](const FString& S, const FVector2D& Centro, int32 Puntos, const FLinearColor& Color, int32 L, bool bNegrita = true)
+	auto Texto = [&](const FString& S, const FVector2D& Centro, const FSlateFontInfo& F, const FLinearColor& Color, int32 L)
 	{
-		const FSlateFontInfo F = EstiloUI::Fuente(FMath::Max(6, FMath::RoundToInt(Puntos * Escala)), bNegrita);
 		const FVector2D M = Medir->Measure(S, F);
 		FSlateDrawElement::MakeText(Out, L, Geo.ToPaintGeometry(FVector2f(M), FSlateLayoutTransform(FVector2f(Centro - M * 0.5f))),
 			S, F, ESlateDrawEffect::None, Color);
 	};
+	auto Tam_ = [&](int32 Puntos) { return FMath::Max(6, FMath::RoundToInt(Puntos * Escala)); };
 
-	// Esfera: disco oscuro con aro
-	Caja2D(C, FVector2D(2 * R, 2 * R), &Disco, FLinearColor(0.01f, 0.015f, 0.025f, 0.78f), Capa + 1);
-	FSlateDrawElement::MakeLines(Out, Capa + 2, Todo, Arco(C, R - 1.f, 0.f, 360.f, 72), ESlateDrawEffect::None, FLinearColor(1.f, 1.f, 1.f, 0.18f), true, 2.f);
+	// Fondo: disco oscuro translucido con un filo claro y un segundo aro tenue por dentro
+	Caja2D(C, FVector2D(2 * R, 2 * R), &Disco, FLinearColor(0.008f, 0.012f, 0.02f, 0.62f), Capa + 1);
+	FSlateDrawElement::MakeLines(Out, Capa + 2, Todo, Arco(C, R - 1.f, 0.f, 360.f, 96), ESlateDrawEffect::None, FLinearColor(0.75f, 0.85f, 1.f, 0.22f), true, 1.5f);
+	FSlateDrawElement::MakeLines(Out, Capa + 2, Todo, Arco(C, R * 0.56f, 0.f, 360.f, 72), ESlateDrawEffect::None, FLinearColor(1.f, 1.f, 1.f, 0.05f), true, 1.f);
 
-	// Marcas cada 20 km/h, numeros cada 40
-	for (int32 V = 0; V <= (int32)VelocidadEsfera; V += 20)
+	// Revoluciones: 34 segmentos tipo LED por arriba (verde, amarillo, rojo). El aviso de cambio ya lo da
+	// la barra de luces de encima, asi que aqui no parpadea nada.
+	const int32 Leds = 34;
+	const float RadioLed = R - 15.f * Escala;
+	for (int32 i = 0; i < Leds; ++i)
 	{
-		const float A = AnguloInicio + Barrido * V / VelocidadEsfera;
-		const bool bGrande = V % 40 == 0;
-		const TArray<FVector2D> Marca = { Polar(C, R - 8.f * Escala, A), Polar(C, R - (bGrande ? 22.f : 15.f) * Escala, A) };
-		FSlateDrawElement::MakeLines(Out, Capa + 3, Todo, Marca, ESlateDrawEffect::None,
-			V >= 300 ? FLinearColor(1.f, 0.25f, 0.15f) : FLinearColor(0.85f, 0.88f, 0.92f), true, bGrande ? 2.5f : 1.5f);
-		if (bGrande)
-		{
-			Texto(FString::FromInt(V), Polar(C, R - 36.f * Escala, A), 10, FLinearColor(0.8f, 0.83f, 0.88f), Capa + 3, false);
-		}
+		const float T0 = (float)i / Leds;
+		const float A0 = AnguloInicio + Barrido * (T0 + 0.18f / Leds);
+		const float A1 = AnguloInicio + Barrido * ((i + 1.f) / Leds - 0.18f / Leds);
+		const bool bEncendido = T0 < RevolucionesMostradas;
+		const FLinearColor Col = T0 < 0.62f ? FLinearColor(0.1f, 0.95f, 0.4f) : (T0 < 0.82f ? FLinearColor(1.f, 0.78f, 0.05f) : FLinearColor(1.f, 0.12f, 0.1f));
+		FSlateDrawElement::MakeLines(Out, Capa + 3, Todo, Arco(C, RadioLed, A0, A1, 2), ESlateDrawEffect::None,
+			bEncendido ? Col : FLinearColor(1.f, 1.f, 1.f, 0.07f), true, 11.f * Escala);
 	}
 
+	// Velocidad: arco fino por dentro de los LED (de 0 a 360 km/h) con marcas cada 40
 	const float Kmh = FMath::Clamp(VelocidadMostrada, 0.f, VelocidadEsfera);
-	const float AnguloAguja = AnguloInicio + Barrido * Kmh / VelocidadEsfera;
-	// Arco de velocidad recorrida (turquesa, por fuera)
+	const float RadioVel = R - 30.f * Escala;
+	FSlateDrawElement::MakeLines(Out, Capa + 3, Todo, Arco(C, RadioVel, AnguloInicio, AnguloInicio + Barrido, 80),
+		ESlateDrawEffect::None, FLinearColor(1.f, 1.f, 1.f, 0.1f), true, 2.f * Escala);
 	if (Kmh > 1.f)
 	{
-		FSlateDrawElement::MakeLines(Out, Capa + 4, Todo, Arco(C, R - 4.f * Escala, AnguloInicio, AnguloAguja, FMath::CeilToInt(Kmh / 6.f)),
-			ESlateDrawEffect::None, ColorAcento, true, 5.f * Escala);
+		FSlateDrawElement::MakeLines(Out, Capa + 4, Todo, Arco(C, RadioVel, AnguloInicio, AnguloInicio + Barrido * Kmh / VelocidadEsfera, FMath::CeilToInt(Kmh / 5.f)),
+			ESlateDrawEffect::None, ColorAcento, true, 3.f * Escala);
+		// punta brillante
+		Caja2D(Polar(C, RadioVel, AnguloInicio + Barrido * Kmh / VelocidadEsfera), FVector2D(8.f, 8.f) * Escala, &Disco, FLinearColor(0.75f, 1.f, 1.f), Capa + 5);
 	}
-	// Revoluciones: arco interior que pasa de verde a rojo, con la zona roja marcada
-	const float RadioRpm = R - 50.f * Escala;
-	FSlateDrawElement::MakeLines(Out, Capa + 3, Todo, Arco(C, RadioRpm, AnguloInicio, AnguloInicio + Barrido, 60),
-		ESlateDrawEffect::None, FLinearColor(1.f, 1.f, 1.f, 0.08f), true, 6.f * Escala);
-	FSlateDrawElement::MakeLines(Out, Capa + 3, Todo, Arco(C, RadioRpm, AnguloInicio + Barrido * 0.88f, AnguloInicio + Barrido, 10),
-		ESlateDrawEffect::None, FLinearColor(0.6f, 0.05f, 0.05f, 0.7f), true, 6.f * Escala);
-	const int32 Trozos = 30;
-	for (int32 i = 0; i < Trozos; ++i)
+	for (int32 V = 0; V <= (int32)VelocidadEsfera; V += 40)
 	{
-		const float T0 = (float)i / Trozos;
-		if (T0 >= RevolucionesMostradas)
-		{
-			break;
-		}
-		const float T1 = FMath::Min((float)(i + 1) / Trozos, RevolucionesMostradas);
-		const FLinearColor Col = T0 < 0.7f ? FLinearColor(0.2f, 0.9f, 0.35f) : (T0 < 0.88f ? FLinearColor(1.f, 0.8f, 0.1f) : FLinearColor(1.f, 0.1f, 0.1f));
-		FSlateDrawElement::MakeLines(Out, Capa + 4, Todo, Arco(C, RadioRpm, AnguloInicio + Barrido * T0, AnguloInicio + Barrido * T1, 2),
-			ESlateDrawEffect::None, Col, true, 6.f * Escala);
+		const float A = AnguloInicio + Barrido * V / VelocidadEsfera;
+		const TArray<FVector2D> Marca = { Polar(C, RadioVel - 4.f * Escala, A), Polar(C, RadioVel - 9.f * Escala, A) };
+		FSlateDrawElement::MakeLines(Out, Capa + 4, Todo, Marca, ESlateDrawEffect::None, FLinearColor(1.f, 1.f, 1.f, V >= 320 ? 0.6f : 0.35f), true, 1.5f);
 	}
-
-	// Aguja
-	const TArray<FVector2D> Aguja = { Polar(C, -14.f * Escala, AnguloAguja), Polar(C, R - 12.f * Escala, AnguloAguja) };
-	FSlateDrawElement::MakeLines(Out, Capa + 6, Todo, Aguja, ESlateDrawEffect::None, ColorAguja, true, 3.5f * Escala);
-	Caja2D(C, FVector2D(18.f, 18.f) * Escala, &Disco, FLinearColor(0.08f, 0.09f, 0.1f), Capa + 7);
-	Caja2D(C, FVector2D(8.f, 8.f) * Escala, &Disco, ColorAguja, Capa + 8);
 
 	if (!Coche)
 	{
-		return Capa + 8;
+		return Capa + 6;
 	}
 
-	// Velocidad y marcha
-	Texto(FString::FromInt(FMath::RoundToInt(Coche->GetVelocidadKmh())), C + FVector2D(0.f, -30.f) * Escala, 30, FLinearColor::White, Capa + 9);
-	Texto(TEXT("KM/H"), C + FVector2D(0.f, -8.f) * Escala, 9, FLinearColor(0.6f, 0.65f, 0.7f), Capa + 9, false);
+	// Marcha grande en el centro y la velocidad debajo
 	const int32 Marcha = Coche->GetMarcha();
 	const FString TxtMarcha = Marcha < 0 ? TEXT("R") : (Marcha == 0 ? TEXT("N") : FString::FromInt(Marcha));
-	Caja2D(C + FVector2D(0.f, 30.f) * Escala, FVector2D(40.f, 40.f) * Escala, &Caja, FLinearColor(1.f, 1.f, 1.f, 0.1f), Capa + 8);
-	Texto(TxtMarcha, C + FVector2D(0.f, 30.f) * Escala, 24, RevolucionesMostradas > 0.9f ? FLinearColor(1.f, 0.2f, 0.15f) : ColorAcento, Capa + 9);
+	const FLinearColor ColMarcha = RevolucionesMostradas > 0.82f ? FLinearColor(1.f, 0.3f, 0.2f) : FLinearColor::White;
+	Texto(TxtMarcha, C + FVector2D(0.f, -14.f) * Escala, EstiloUI::FuenteCifras(Tam_(62)), ColMarcha, Capa + 9);
+	Texto(FString::FromInt(FMath::RoundToInt(Coche->GetVelocidadKmh())), C + FVector2D(0.f, 42.f) * Escala, EstiloUI::FuenteCifras(Tam_(26)), FLinearColor::White, Capa + 9);
+	Texto(TEXT("KM/H"), C + FVector2D(0.f, 63.f) * Escala, EstiloUI::Fuente(Tam_(9)), FLinearColor(0.55f, 0.62f, 0.7f), Capa + 9);
 
 	const ACocheF1* F1 = Cast<ACocheF1>(Coche);
 	if (F1)
 	{
-		// DRS a la izquierda de la marcha, limitador de boxes a la derecha
+		// DRS y limitador de boxes en el hueco de abajo, como pastillas
+		const FVector2D PosDrs = C + FVector2D(-34.f, 92.f) * Escala;
+		const FVector2D PosPit = C + FVector2D(34.f, 92.f) * Escala;
+		const FVector2D TamChip = FVector2D(50.f, 20.f) * Escala;
 		const bool bDRS = F1->IsDRSAbierto();
-		Caja2D(C + FVector2D(-46.f, 30.f) * Escala, FVector2D(38.f, 18.f) * Escala, &Caja,
-			bDRS ? FLinearColor(0.1f, 0.8f, 0.25f, 0.95f) : FLinearColor(1.f, 1.f, 1.f, 0.08f), Capa + 8);
-		Texto(TEXT("DRS"), C + FVector2D(-46.f, 30.f) * Escala, 9, bDRS ? FLinearColor::Black : FLinearColor(0.6f, 0.6f, 0.65f), Capa + 9);
+		Caja2D(PosDrs, TamChip, &Caja, bDRS ? FLinearColor(0.1f, 0.85f, 0.35f, 0.95f) : FLinearColor(1.f, 1.f, 1.f, 0.07f), Capa + 8);
+		Texto(TEXT("DRS"), PosDrs, EstiloUI::Fuente(Tam_(11)), bDRS ? FLinearColor(0.01f, 0.06f, 0.02f) : FLinearColor(0.55f, 0.6f, 0.66f), Capa + 9);
 		const bool bPit = F1->IsLimitadorBoxes();
-		Caja2D(C + FVector2D(46.f, 30.f) * Escala, FVector2D(38.f, 18.f) * Escala, &Caja,
-			bPit ? FLinearColor(1.f, 0.8f, 0.05f, 0.95f) : FLinearColor(1.f, 1.f, 1.f, 0.08f), Capa + 8);
-		Texto(TEXT("PIT"), C + FVector2D(46.f, 30.f) * Escala, 9, bPit ? FLinearColor::Black : FLinearColor(0.6f, 0.6f, 0.65f), Capa + 9);
+		const bool bLatePit = bPit && FMath::Fmod(Ahora, 0.8f) < 0.5f;
+		Caja2D(PosPit, TamChip, &Caja, bPit ? (bLatePit ? FLinearColor(1.f, 0.8f, 0.05f, 0.95f) : FLinearColor(0.6f, 0.45f, 0.02f, 0.95f)) : FLinearColor(1.f, 1.f, 1.f, 0.07f), Capa + 8);
+		Texto(TEXT("PIT"), PosPit, EstiloUI::Fuente(Tam_(11)), bPit ? FLinearColor(0.06f, 0.04f, 0.f) : FLinearColor(0.55f, 0.6f, 0.66f), Capa + 9);
 
-		// Las cuatro ruedas en el hueco de abajo: color por desgaste, negra con borde rojo si esta pinchada
-		const FVector2D Base = C + FVector2D(0.f, R - 26.f * Escala);
-		const FVector2D TamRueda = FVector2D(9.f, 14.f) * Escala;
-		const FLinearColor Col = ColorDesgaste(F1->GetDesgaste());
-		const FVector2D Pos[4] = { {-10.f, -10.f}, {10.f, -10.f}, {-11.f, 9.f}, {11.f, 9.f} };
-		for (int32 i = 0; i < 4; ++i)
+		// rueda pinchada: aviso rojo sobre la marcha
+		if (F1->GetRuedaPinchada() >= 0 && FMath::Fmod(Ahora, 0.6f) < 0.35f)
 		{
-			const FVector2D P = Base + Pos[i] * Escala;
-			if (F1->GetRuedaPinchada() == i)
-			{
-				const bool bParpadeo = FMath::Fmod(GetWorld()->GetTimeSeconds(), 0.6f) < 0.3f;
-				Caja2D(P, TamRueda + FVector2D(4.f, 4.f), &Caja, bParpadeo ? FLinearColor(1.f, 0.1f, 0.1f) : FLinearColor(0.3f, 0.f, 0.f), Capa + 8);
-				Caja2D(P, TamRueda, &Caja, FLinearColor(0.03f, 0.03f, 0.03f), Capa + 9);
-			}
-			else
-			{
-				Caja2D(P, TamRueda, &Caja, Col, Capa + 9);
-			}
+			Texto(TEXT("PINCHAZO"), C + FVector2D(0.f, -62.f) * Escala, EstiloUI::Fuente(Tam_(11)), FLinearColor(1.f, 0.15f, 0.1f), Capa + 9);
 		}
-		// chasis
-		Caja2D(Base, FVector2D(5.f, 26.f) * Escala, &Caja, FLinearColor(0.7f, 0.72f, 0.78f, 0.8f), Capa + 9);
-		Texto(FString::Printf(TEXT("%d%%"), FMath::RoundToInt(F1->GetDesgaste() * 100.f)), Base + FVector2D(0.f, 21.f) * Escala, 8,
-			ACocheF1::ColorNeumatico(F1->GetNeumatico()), Capa + 9);
 	}
 	return Capa + 10;
 }

@@ -86,6 +86,10 @@ public:
 
 	/** Vistas: 0 cercana, 1 lejana, 2 helicoptero, 3 cabina, 4 T-cam, 5 morro, 6 ponton, 7 onboard (sobre el casco). */
 	static constexpr int32 NumModosCamara = 8;
+	/** Vistas quitadas del juego: morro (5) y ponton (6). */
+	static bool ModoActivo(int32 Modo) { return Modo != 5 && Modo != 6; }
+	/** Numero de vistas que se pueden elegir. */
+	static int32 NumModosActivos() { int32 N = 0; for (int32 k = 0; k < NumModosCamara; ++k) { N += ModoActivo(k) ? 1 : 0; } return N; }
 
 	/** Nombre de una vista (para el HUD y el menu). */
 	static FText NombreModoCamara(int32 Modo);
@@ -159,6 +163,13 @@ public:
 
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Carrera")
 	bool bCarreraTerminada = false;
+	/** Vuelta de honor tras la meta: el GameMode conduce el coche y se ignoran los mandos. */
+	bool bVueltaHonor = false;
+	void ConducirAutomatico(float Gas, float Freno, float Direccion);
+
+	/** Repeticion: la fisica esta congelada y el coche lo mueve AReproductorCarrera. */
+	bool bEnRepeticion = false;
+	float KmhRepeticion = 0.f;
 
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Carrera")
 	FTransform UltimoCheckpoint;
@@ -180,6 +191,8 @@ public:
 	/** Abreviatura del piloto en la torre de posiciones (los jugadores salen como TU / J1 / J2). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Carrera")
 	FString NombrePiloto;
+	/** Piloto del campeonato que lleva este coche (indice en UCarreraGameInstance::Pilotos; -1 fuera del campeonato). */
+	int32 IndicePiloto = -1;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Carrera")
 	int32 Dorsal = 0;
@@ -276,6 +289,12 @@ protected:
 
 	// Acciones especiales de algunos coches (el F1 las implementa)
 	virtual void AlternarDRS() {}
+	void AplicarPedales();
+	/** Control de traccion suave (0-1): multiplica el acelerador; lo ajusta cada coche segun patinen sus ruedas. */
+	float FactorTraccion = 1.f;
+
+	/** Campo de vision anadido por efectos (p. ej. DRS abierto); se aplica suavizado. */
+	float ExtraCampoVision = 0.f;
 	virtual void ElegirNeumatico(int32 Tipo) {}
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Faros")
@@ -323,6 +342,12 @@ protected:
 	TObjectPtr<UInputAction> AccionNeumaticoDuro;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Entrada")
+	TObjectPtr<UInputAction> AccionNeumaticoIntermedio;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Entrada")
+	TObjectPtr<UInputAction> AccionNeumaticoLluvia;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Entrada")
 	TObjectPtr<UInputAction> AccionSubirMarcha;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Entrada")
@@ -362,6 +387,8 @@ private:
 	void PulsarBlando(const FInputActionValue& Valor) { ElegirNeumatico(0); }
 	void PulsarMedio(const FInputActionValue& Valor) { ElegirNeumatico(1); }
 	void PulsarDuro(const FInputActionValue& Valor) { ElegirNeumatico(2); }
+	void PulsarIntermedio(const FInputActionValue& Valor) { ElegirNeumatico(3); }
+	void PulsarLluvia(const FInputActionValue& Valor) { ElegirNeumatico(4); }
 	void ColocarCamaraInterior();
 	void PulsarSubir(const FInputActionValue& Valor) { SubirMarcha(); }
 	void PulsarBajar(const FInputActionValue& Valor) { BajarMarcha(); }
@@ -370,18 +397,22 @@ private:
 	void PulsarCamaraAtras(const FInputActionValue& Valor) { CambiarCamaraAtras(); }
 	void PulsarMirarAtras(const FInputActionValue& Valor) { bMirandoAtras = true; }
 	void SoltarMirarAtras(const FInputActionValue& Valor) { bMirandoAtras = false; }
-	bool TieneModo(int32 Modo) const { return (Modo != 4 || !PosicionTCam.IsZero()) && (Modo != 7 || !PosicionCabina.IsZero()); }
+	bool TieneModo(int32 Modo) const { return ModoActivo(Modo) && (Modo != 4 || !PosicionTCam.IsZero()) && (Modo != 7 || !PosicionCabina.IsZero()); }
 	void PrepararRetrovisor();
 	void ActualizarCamara(float DeltaSeconds);
 	void ActualizarCambioManual();
 
 	float EntradaGas = 0.f;
 	float EntradaFreno = 0.f;
+	float AyudaFreno = 0.f;
+	int32 IndiceAyuda = -1;
+	void ActualizarAyudaFrenada();
 	float CampoVisionBase = 0.f;
 	FVector CabezaSuavizada = FVector::ZeroVector;
 	FVector VelocidadAnterior = FVector::ZeroVector;
+	float GuinadaSuave = 0.f;
 	bool bCamaraInicialAplicada = false;
 	FVector PosicionInteriorBase = FVector::ZeroVector;
-	void AplicarPedales();
+	void ActualizarMarchaAtras();
 	bool bCorteInyeccion = false;
 };

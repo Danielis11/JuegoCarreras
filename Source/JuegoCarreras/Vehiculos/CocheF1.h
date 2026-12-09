@@ -7,6 +7,17 @@
 #include "CocheF1.generated.h"
 
 class UPhysicsAsset;
+class ACocheF1;
+
+/** Coloca las ruedas del pack despues de evaluar la animacion del fotograma (sin retraso), con un giro visual propio. */
+UCLASS()
+class JUEGOCARRERAS_API UGiroRuedasF1 : public UActorComponent
+{
+	GENERATED_BODY()
+public:
+	UGiroRuedasF1();
+	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
+};
 
 /** Neumatico delantero de F1: estrecho, mucho agarre, suspension muy dura y corta. */
 UCLASS()
@@ -38,7 +49,9 @@ enum class ENeumaticoF1 : uint8
 {
 	Blando,
 	Medio,
-	Duro
+	Duro,
+	Intermedio,
+	Lluvia
 };
 
 UCLASS(Abstract)
@@ -62,6 +75,8 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "F1")
 	ENeumaticoF1 GetNeumatico() const { return Neumatico; }
+	/** Pone las ruedas del pack de neumaticos (en carrera se hace solo; el exhibidor del menu lo llama). */
+	void MontarRuedasPack() { if (!bRuedasPackHechas) { bRuedasPackHechas = true; CrearRuedasPack(); } }
 
 	/** El que se pondra en la proxima parada. */
 	UFUNCTION(BlueprintPure, Category = "F1")
@@ -74,8 +89,14 @@ public:
 	/** Multiplicador de agarre actual por compuesto y desgaste. */
 	UFUNCTION(BlueprintPure, Category = "F1")
 	float GetFactorAgarre() const;
+	bool EsPistaMojada() const { return bPistaMojada; }
+	/** Neumatico que conviene en estas condiciones al parar (los bots alternan). */
+	static bool EsDeLluvia(ENeumaticoF1 N) { return N == ENeumaticoF1::Intermedio || N == ENeumaticoF1::Lluvia; }
 
 	static FText NombreNeumatico(ENeumaticoF1 N);
+	/** Agarre relativo (1 = medio en seco) y desgaste por km del compuesto, en seco o en mojado. */
+	static float AgarreBase(ENeumaticoF1 N, bool bMojado);
+	static float DesgasteBase(ENeumaticoF1 N, bool bMojado);
 	static FLinearColor ColorNeumatico(ENeumaticoF1 N);
 
 	// ---------- Pinchazo ----------
@@ -123,6 +144,30 @@ public:
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "F1")
 	int32 NumeroParadas = 0;
 
+	// ---------- Parada interactiva (jugador) ----------
+	// Fase 0: elegir compuesto (1/2/3) y confirmar con ESPACIO. Fase 1: por cada rueda, pulsar ESPACIO
+	// cuando el marcador pase por la zona verde (acierto = rueda rapida, fallo = tuerca atascada).
+	// Fase 2: "¡SAL!" y el coche se suelta.
+
+	bool IsParadaInteractiva() const { return bEnParada && bParadaInteractiva; }
+	int32 GetFaseParada() const { return FaseParada; }
+	int32 GetRuedaParada() const { return RuedaParada; }
+	/** Posicion del marcador (0..1) en la barra de la rueda actual. */
+	float GetMarcadorParada() const;
+	float GetZonaParadaCentro() const { return ZonaParadaCentro; }
+	static constexpr float AnchoZonaParada = 0.18f;
+	/** 0 pendiente, 1 en curso, 2 perfecta, 3 lenta. */
+	int32 GetEstadoRueda(int32 R) const { return EstadoRuedas.IsValidIndex(R) ? EstadoRuedas[R] : 0; }
+	/** Segundos que lleva la parada actual. */
+	float GetCronoParada() const;
+	/** Duracion de la ultima parada terminada (s), o 0. */
+	float GetUltimoTiempoParada() const { return UltimoTiempoParada; }
+	/** ESPACIO / boton A durante la parada. */
+	void PulsarAccionParada();
+	/** Ultimo comentario del equipo ("¡PERFECTO!", "¡TUERCA ATASCADA!") y cuando se dijo. */
+	const FString& GetComentarioParada() const { return ComentarioParada; }
+	float GetTiempoComentarioParada() const { return TiempoComentarioParada; }
+
 	/** Control de estabilidad: frena el giro sobre si mismo cuando la cola se va (0 = apagado, 1 = normal, 2 = fuerte). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "F1|Manejo")
 	float AyudaEstabilidad = 1.f;
@@ -146,6 +191,40 @@ protected:
 	void AplicarAgarre();
 	void CrearLuces();
 	void ActualizarLuces(float DeltaSeconds);
+	/** Sonido de motor: tres bucles de grabaciones reales (bajo, medio, alto) mezclados y afinados con las rpm. */
+	void ActualizarSonido(float DeltaSeconds);
+	UPROPERTY() TArray<TObjectPtr<class USoundBase>> SonidosMotor;
+	UPROPERTY() TArray<TObjectPtr<class UAudioComponent>> CapasMotor;
+	float GasSonido = 0.f;
+	// efectos: chirrido de gomas, vibracion de pianos y pistola de boxes (Scripts/generar_sonidos.py)
+	UPROPERTY() TArray<TObjectPtr<class USoundBase>> SonidosMotorV10;   // segundo juego (otro motor de las grabaciones)
+	UPROPERTY() TArray<TObjectPtr<class USoundBase>> SonidosCambio;     // subidas de marcha (corte de encendido)
+	UPROPERTY() TArray<TObjectPtr<class USoundBase>> SonidosReduccion;  // reducciones con golpe de gas
+	UPROPERTY() TArray<TObjectPtr<class USoundBase>> SonidosPetardeo;   // escape con el gas levantado
+	UPROPERTY() TObjectPtr<class USoundBase> SonidoFreno;
+	UPROPERTY() TObjectPtr<class UAudioComponent> AudioFreno;
+	int32 MarchaSonido = 0;
+	float CorteCambio = 0.f;      // segundos que le quedan al bajon de volumen del corte de encendido
+	float ProximoPetardeo = 0.f;
+	float NivelFreno = 0.f;
+	float KmhSonidoAntes = 0.f;
+	void SonidoSuelto(const TArray<TObjectPtr<class USoundBase>>& Lista, float Volumen, float Distancia);
+	UPROPERTY() TObjectPtr<class USoundBase> SonidoDerrape;
+	UPROPERTY() TObjectPtr<class USoundBase> SonidoPiano;
+	UPROPERTY() TObjectPtr<class USoundBase> SonidoPistola;
+	UPROPERTY() TObjectPtr<class UAudioComponent> AudioDerrape;
+	UPROPERTY() TObjectPtr<class UAudioComponent> AudioPiano;
+	class UAudioComponent* CrearAudio(class USoundBase* Sonido, float Distancia);
+	TArray<float> SuspensionAntes;
+	float VibracionSuelo = 0.f;
+	float NivelDerrape = 0.f;
+	float NivelPiano = 0.f;
+	// vibracion del mando del jugador (pianos, derrapes y golpes)
+	void ActualizarVibracion(float DeltaSeconds);
+	uint64 HandleVibracion = 0;
+	float GolpeVibracion = 0.f;
+	int32 PistolazosPendientes = 0;
+	float ProximoPistolazo = 0.f;
 	void ActualizarEfectosNeumaticos();
 	void Reparar();
 
@@ -174,6 +253,26 @@ protected:
 	void ActualizarCambioNeumaticos();
 	void TerminarCambioNeumaticos();
 	void SetRuedasVisibles(bool bVisibles);
+
+	// Ruedas del pack "F1 TYRES PACK 2022" (cubierta con el color del compuesto, llanta, buje, freno y tornillos)
+	// en lugar de las ruedas de cada modelo: se ocultan las secciones de rueda de la malla y se colocan estas
+	// en cada hueso de rueda, con su giro, direccion y suspension.
+	UPROPERTY() TArray<TObjectPtr<class UStaticMesh>> MallasRuedaPack;
+	UPROPERTY() TArray<TObjectPtr<class UMaterialInterface>> MatsCompuestoPack;
+	UPROPERTY() TArray<TObjectPtr<class USceneComponent>> PivotesRuedaPack;
+	UPROPERTY() TArray<TObjectPtr<class UStaticMeshComponent>> CubiertasPack;
+	bool bRuedasPackHechas = false;
+	bool bOcultarPorHueso = false;
+	int32 CompuestoPintado = -1;
+	void CrearRuedasPack();
+	void ActualizarRuedasPack();
+public:
+	/** Llamado por UGiroRuedasF1 tras la animacion: posicion y direccion del hueso, giro visual limitado. */
+	void ColocarRuedasPack(float DeltaTime);
+private:
+	TArray<FName> HuesosRuedaPack;
+	TArray<float> GiroVisual;
+	UPROPERTY() TObjectPtr<UGiroRuedasF1> GiroRuedas;
 	TArray<int32> MaterialesRueda;
 	bool bRuedasOcultas = false;
 	// humo de neumatico gastado y chispas de llanta pinchada
@@ -181,6 +280,18 @@ protected:
 	UPROPERTY() TObjectPtr<class UParticleSystemComponent> Chispas;
 	UPROPERTY() TObjectPtr<class UParticleSystem> SistemaHumo;
 	UPROPERTY() TObjectPtr<class UParticleSystem> SistemaChispas;
+	// spray de agua detras del coche (pista mojada)
+	// estelas (a lo largo, una por rueda trasera) y cortinas (de cara atras, a varias distancias) con
+	// el material M_SprayAgua: ruido que se desplaza y se desvanece en los bordes
+	void CrearSpray(const FVector& RuedaTrasera, float Suelo);
+	void ActualizarSpray(float DeltaSeconds);
+	UPROPERTY() TArray<TObjectPtr<class UStaticMeshComponent>> PlanosSpray;
+	UPROPERTY() TArray<TObjectPtr<class UMaterialInstanceDynamic>> MatsSpray;
+	UPROPERTY() TObjectPtr<class UMaterialInterface> MaterialSpray;
+	UPROPERTY() TObjectPtr<class UStaticMesh> MallaPlano;
+	FVector RuedaSpray = FVector::ZeroVector;
+	float SueloSpray = 0.f;
+	float NivelSpray = 0.f;
 
 	int32 RuedaPinchada = -1;
 	TArray<float> RadioOriginal;
@@ -197,11 +308,34 @@ protected:
 	ENeumaticoF1 Neumatico = ENeumaticoF1::Medio;
 	ENeumaticoF1 NeumaticoBoxes = ENeumaticoF1::Duro;
 	float Desgaste = 0.f;
+	/** Pista mojada (lluvia): cambia el agarre de cada compuesto. */
+	bool bPistaMojada = false;
 	float ProximoAgarre = 0.f;
 	bool bEnZonaBoxes = false;
 	bool bEnParada = false;
 	float FinParada = 0.f;
 	float FinUltimaParada = -1.f;
+
+	// parada interactiva
+	bool bParadaInteractiva = false;
+	int32 FaseParada = 0;
+	int32 RuedaParada = 0;
+	float InicioParada = 0.f;
+	float InicioMarcador = 0.f;
+	float ZonaParadaCentro = 0.5f;
+	float InicioRueda = 0.f;          // cuando empezo a cambiarse la rueda actual (-1 = esperando la pulsacion)
+	float DuracionRueda = 0.6f;
+	TArray<int32> EstadoRuedas;
+	TArray<float> ProgresoRuedas;     // 0 = rueda vieja puesta, 1 = rueda nueva puesta
+	bool bParadaHechaEnZona = false;
+	FVector VelTirones = FVector::ZeroVector;
+	FVector AcelTirones = FVector::ZeroVector;
+	int32 MarchaTirones = 0;
+	float UltimoTiempoParada = 0.f;
+	FString ComentarioParada;
+	float TiempoComentarioParada = -10.f;
+	void ActualizarParadaInteractiva();
+	void SiguienteRuedaParada();
 };
 
 UCLASS()
@@ -258,6 +392,30 @@ class JUEGOCARRERAS_API ACocheF1Generico : public ACocheF1
 	GENERATED_BODY()
 public:
 	ACocheF1Generico();
+};
+
+UCLASS()
+class JUEGOCARRERAS_API ACocheF1Cadillac : public ACocheF1
+{
+	GENERATED_BODY()
+public:
+	ACocheF1Cadillac();
+};
+
+UCLASS()
+class JUEGOCARRERAS_API ACocheF1Alpine : public ACocheF1
+{
+	GENERATED_BODY()
+public:
+	ACocheF1Alpine();
+};
+
+UCLASS()
+class JUEGOCARRERAS_API ACocheF1McLaren : public ACocheF1
+{
+	GENERATED_BODY()
+public:
+	ACocheF1McLaren();
 };
 
 /** Utilidades para los scripts de Python del editor. */

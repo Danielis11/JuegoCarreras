@@ -1,7 +1,14 @@
 #include "Carrera/CarreraGameMode.h"
+#include "Core/AjustesJuego.h"
+#include "Core/Medidor.h"
+#include "Misc/FileHelper.h"
+#include "Components/AudioComponent.h"
+#include "Particles/ParticleSystemComponent.h"
+#include "Components/LightComponent.h"
 #include "Carrera/CarreraCheckpoint.h"
 #include "Carrera/CarreraPlayerController.h"
 #include "Carrera/ZonaPits.h"
+#include "UI/Escuderias.h"
 #include "Carrera/ControladorBot.h"
 #include "Carrera/SenalPista.h"
 #include "Pistas/TrazadoPista.h"
@@ -15,6 +22,7 @@
 
 #include "ChaosWheeledVehicleMovementComponent.h"
 #include "EngineUtils.h"
+#include "Camera/CameraActor.h"
 #include "Algo/Reverse.h"
 #include "RHI.h"
 #include "UnrealClient.h"
@@ -24,6 +32,13 @@
 #include "Materials/MaterialInterface.h"
 #include "UObject/ConstructorHelpers.h"
 #include "Components/BoxComponent.h"
+#include "Kismet/GameplayStatics.h"
+#include "Engine/PostProcessVolume.h"
+#include "Engine/ExponentialHeightFog.h"
+#include "Carrera/ReproductorCarrera.h"
+#include "Carrera/SafetyCar.h"
+#include "Components/ExponentialHeightFogComponent.h"
+#include "Sound/SoundBase.h"
 
 ACarreraGameMode::ACarreraGameMode()
 {
@@ -119,6 +134,12 @@ int32 ACarreraGameMode::CasillaJugador(int32 Jugador) const
 {
 	const UCarreraGameInstance* GI = Cast<UCarreraGameInstance>(GetGameInstance());
 	const int32 Bots = GI ? GI->GetNumeroBots() : 0;
+	if (GI && GI->bCampeonatoActivo)
+	{
+		// campeonato: en la clasificacion se sale el primero (solo); en la carrera, desde el puesto conseguido
+		const int32 Puesto = GI->Parrilla.IndexOfByKey(0);
+		return (!GI->bSesionClasificacion && Puesto != INDEX_NONE) ? Puesto : 0;
+	}
 	return Bots / 2 + Jugador;
 }
 
@@ -134,6 +155,67 @@ FTransform ACarreraGameMode::CasillaParrilla(int32 Casilla) const
 		}
 	}
 	Base.SetScale3D(FVector::OneVector);
+	// Casillas a lo largo del trazado (hacia atras desde la salida): en circuitos con la salida en curva
+	// (Spa) una fila recta acababa en la hierba o contra el muro de boxes.
+	{
+		TArray<FVector> Linea = Trazado;
+		float MedioAncho = 600.f;
+		if (Linea.Num() < 10)
+		{
+			ATrazadoPista::ObtenerTrazado(GetWorld(), Linea, MedioAncho, 500.f);
+		}
+		const int32 N = Linea.Num();
+		if (N >= 10)
+		{
+			int32 Cerca = 0;
+			float Mejor = TNumericLimits<float>::Max();
+			for (int32 i = 0; i < N; ++i)
+			{
+				const float D = FVector::DistSquared2D(Linea[i], Base.GetLocation());
+				if (D < Mejor) { Mejor = D; Cerca = i; }
+			}
+			// el trazado va en el sentido de la carrera: se comprueba con el rumbo de la salida
+			const FVector Sentido = (Linea[(Cerca + 1) % N] - Linea[(Cerca + N - 1) % N]).GetSafeNormal2D();
+			const int32 Paso = FVector::DotProduct(Sentido, Base.GetRotation().GetForwardVector()) >= 0.f ? -1 : 1;
+			// desfase de la salida respecto a la linea (lateral, a lo largo y altura) para conservarlo en cada casilla
+			const FVector LadoCerca = FVector::CrossProduct(FVector::UpVector, Sentido * (Paso < 0 ? 1.f : -1.f));
+			const FVector Delta = Base.GetLocation() - Linea[Cerca];
+			const float LatBase = FVector::DotProduct(Delta, LadoCerca);
+			const float Adelante = FVector::DotProduct(Delta, Sentido * (Paso < 0 ? 1.f : -1.f));
+			const float AlturaExtra = Delta.Z;
+			if (Casilla == 0)
+			{
+				UE_LOG(LogCarreras, Display, TEXT("Parrilla: salida %s, punto %d del trazado %s, lateral %.0f, adelante %.0f"),
+					*Base.GetLocation().ToString(), Cerca, *Linea[Cerca].ToString(), LatBase, Adelante);
+			}
+			float Falta = FMath::Max(0.f, 800.f * Casilla - Adelante);
+			int32 i = Cerca;
+			FVector Pos = Linea[Cerca];
+			for (int32 Vueltas = 0; Falta > 0.f && Vueltas < N; ++Vueltas)
+			{
+				const int32 j = (i + Paso + N) % N;
+				const float Tramo = FVector::Dist(Pos, Linea[j]);
+				if (Tramo >= Falta)
+				{
+					Pos = Pos + (Linea[j] - Pos).GetSafeNormal() * Falta;
+					break;
+				}
+				Falta -= Tramo;
+				Pos = Linea[j];
+				i = j;
+			}
+			FVector Frente = (Linea[(i - Paso + N) % N] - Linea[(i + Paso + N) % N]).GetSafeNormal2D();
+			if (Frente.IsNearlyZero())
+			{
+				Frente = Base.GetRotation().GetForwardVector().GetSafeNormal2D();
+			}
+			const FRotator Rumbo = Frente.Rotation();
+			const FVector Lado = FRotationMatrix(Rumbo).GetUnitAxis(EAxis::Y);
+			Base.SetLocation(Pos + Lado * (LatBase + (Casilla % 2 == 0 ? -240.f : 240.f)) + FVector(0.f, 0.f, AlturaExtra));
+			Base.SetRotation(FRotator(0.f, Rumbo.Yaw, 0.f).Quaternion());
+			return Base;
+		}
+	}
 	const FRotator Rumbo(0.f, Base.Rotator().Yaw, 0.f);
 	const FVector Lado = FRotationMatrix(Rumbo).GetUnitAxis(EAxis::Y);
 	const FVector Frente = FRotationMatrix(Rumbo).GetUnitAxis(EAxis::X);
@@ -167,17 +249,61 @@ void ACarreraGameMode::CrearBots()
 	{
 		return;
 	}
+	// Dos coches por equipo, como en la F1: cada carroceria sale dos veces (7 -> 14 coches),
+	// descontando las que ya llevan los jugadores; el orden de salida se baraja.
+	TArray<int32> Asientos;
+	for (int32 v = 0; v < 2; ++v)
+	{
+		for (int32 c = 0; c < F1s.Num(); ++c)
+		{
+			Asientos.Add(c);
+		}
+	}
+	for (int32 j = 0; j < GI->GetNumeroJugadores(); ++j)
+	{
+		const FInfoCoche InfoJ = GI->GetCocheJugador(j);
+		const int32 Idx = F1s.IndexOfByPredicate([&](const FInfoCoche& C) { return C.Clase == InfoJ.Clase; });
+		if (Idx != INDEX_NONE)
+		{
+			Asientos.RemoveSingle(Idx);
+		}
+	}
+	for (int32 i = Asientos.Num() - 1; i > 0; --i)
+	{
+		Asientos.Swap(i, FMath::RandRange(0, i));
+	}
+	// campeonato: los pilotos fijos del campeonato, cada uno en la casilla que le dio la clasificacion
+	const bool bCamp = GI->bCampeonatoActivo && !GI->bSesionClasificacion && GI->Parrilla.Num() == GI->Pilotos.Num();
+	TArray<int32> PilotosBot;
+	if (bCamp)
+	{
+		for (const int32 Ip : GI->Parrilla)
+		{
+			if (Ip != 0) { PilotosBot.Add(Ip); }
+		}
+	}
 	int32 Casilla = 0;
 	for (int32 b = 0; b < Bots; ++b)
 	{
-		while (Ocupadas.Contains(Casilla))
+		const int32 IdxP = PilotosBot.IsValidIndex(b) ? PilotosBot[b] : -1;
+		int32 MiCasilla = 0;
+		if (IdxP >= 0)
 		{
-			++Casilla;
+			MiCasilla = GI->Parrilla.IndexOfByKey(IdxP);
 		}
-		const FInfoCoche& Info = F1s[(b + 1) % F1s.Num()];
+		else
+		{
+			while (Ocupadas.Contains(Casilla))
+			{
+				++Casilla;
+			}
+			MiCasilla = Casilla++;
+		}
+		const FInfoCoche& Info = (IdxP >= 0 && GI->Coches.IsValidIndex(GI->Pilotos[IdxP].Coche))
+			? GI->Coches[GI->Pilotos[IdxP].Coche] : F1s[Asientos.IsValidIndex(b) ? Asientos[b] : b % F1s.Num()];
 		FActorSpawnParameters P;
 		P.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-		FTransform T = CasillaParrilla(Casilla++);
+		FTransform T = CasillaParrilla(MiCasilla);
 		T.AddToTranslation(FVector(0.f, 0.f, 30.f));
 		ACarreraVehiculo* Coche = GetWorld()->SpawnActor<ACarreraVehiculo>(Info.Clase, T, P);
 		if (!Coche)
@@ -187,16 +313,32 @@ void ACarreraGameMode::CrearBots()
 		Coche->ConfigurarComoBot();
 		{
 			// pilotos inventados para la torre de posiciones
-			static const TCHAR* Nombres[] = { TEXT("VAL"), TEXT("NOR"), TEXT("MRC"), TEXT("OKA"), TEXT("DUV"), TEXT("HRT"), TEXT("ARJ"), TEXT("KOW"), TEXT("FER") };
-			static const int32 Dorsales[] = { 8, 12, 19, 21, 29, 36, 47, 58, 72 };
+			static const TCHAR* Nombres[] = { TEXT("VAL"), TEXT("NOR"), TEXT("MRC"), TEXT("OKA"), TEXT("DUV"), TEXT("HRT"), TEXT("ARJ"), TEXT("KOW"), TEXT("FER"),
+				TEXT("BRA"), TEXT("SIL"), TEXT("TAK"), TEXT("LUN"), TEXT("ROV"), TEXT("ZEP"), TEXT("QUI"), TEXT("ELM"), TEXT("PAX"), TEXT("IBR"), TEXT("GOM"), TEXT("YAN") };
+			static const int32 Dorsales[] = { 8, 12, 19, 21, 29, 36, 47, 58, 72, 3, 6, 10, 15, 24, 33, 41, 52, 66, 77, 84, 91 };
 			Coche->NombrePiloto = Nombres[b % UE_ARRAY_COUNT(Nombres)];
 			Coche->Dorsal = Dorsales[b % UE_ARRAY_COUNT(Dorsales)];
+			if (IdxP >= 0)
+			{
+				Coche->NombrePiloto = GI->Pilotos[IdxP].Nombre;
+				Coche->Dorsal = GI->Pilotos[IdxP].Dorsal;
+				Coche->IndicePiloto = IdxP;
+			}
 		}
 		AControladorBot* Bot = GetWorld()->SpawnActor<AControladorBot>(AControladorBot::StaticClass(), T, P);
 		if (Bot)
 		{
 			// los de delante algo mas rapidos; nadie es perfecto
-			Bot->Habilidad = FMath::Clamp(0.97f - 0.012f * b + FMath::FRandRange(-0.015f, 0.015f), 0.86f, 0.985f);
+			// ritmo segun la dificultad elegida: novato 0.80, amateur 0.90, profesional 0.96, leyenda 1.00
+			static const float Base[] = { 0.80f, 0.90f, 0.96f, 1.00f };
+			static const float Dispersion[] = { 0.020f, 0.014f, 0.008f, 0.004f };
+			const UCarreraGameInstance* GIB = GetGameInstance<UCarreraGameInstance>();
+			const int32 Nivel = GIB ? GIB->GetDificultadIA() : 1;
+			Bot->Habilidad = FMath::Clamp(Base[Nivel] - Dispersion[Nivel] * b * 8.f / FMath::Max(8, Bots - 1) + FMath::FRandRange(-0.01f, 0.01f), 0.70f, 1.02f);
+			if (IdxP >= 0)
+			{
+				Bot->Habilidad = FMath::Clamp(GI->HabilidadPiloto(IdxP) + FMath::FRandRange(-0.004f, 0.004f), 0.70f, 1.02f);
+			}
 			Bot->Desvio = FMath::FRandRange(-120.f, 120.f);
 			Bot->Possess(Coche);
 		}
@@ -221,7 +363,9 @@ void ACarreraGameMode::CalcularVelocidades()
 	{
 		return;
 	}
-	const float Lateral = BotsAgarreG * 980.f;
+	// en mojado los bots van con intermedios/lluvia: menos agarre lateral y frenadas mas largas
+	const float FactorClima = UCarreraGameInstance::HayLluvia(this) ? 0.84f : 1.f;
+	const float Lateral = BotsAgarreG * FactorClima * 980.f;
 	for (int32 i = 0; i < N; ++i)
 	{
 		const FVector A = Trazado[(i - 3 + N) % N];
@@ -242,7 +386,7 @@ void ACarreraGameMode::CalcularVelocidades()
 		}
 	}
 	// frenada: hacia atras, la velocidad desde la que se llega a tiempo a la siguiente
-	const float Frenada = BotsFrenadaG * 980.f;
+	const float Frenada = BotsFrenadaG * FactorClima * 980.f;
 	for (int32 Pasada = 0; Pasada < 2; ++Pasada)
 	{
 		for (int32 i = N - 1; i >= 0; --i)
@@ -301,7 +445,61 @@ bool ACarreraGameMode::EstaEnCarrilBoxes(const FVector& X) const
 
 void ACarreraGameMode::Tick(float DeltaSeconds)
 {
+	Medidor::FTramo TramoMedidor(Medidor::GameMode);
 	Super::Tick(DeltaSeconds);
+	ActualizarBanderas(DeltaSeconds);
+
+	// Pruebas de IA: -MedirChoques apunta cada contacto entre dos coches (cajas solapadas; uno por pareja y segundo)
+	static const bool bMedirChoques = FParse::Param(FCommandLine::Get(), TEXT("MedirChoques"));
+	if (bMedirChoques && HaDadoSalida())
+	{
+		static TMap<FString, float> Ultimo;
+		TArray<ACarreraVehiculo*> Todos;
+		for (TActorIterator<ACarreraVehiculo> It(GetWorld()); It; ++It) { Todos.Add(*It); }
+		const float Ahora = GetWorld()->GetTimeSeconds();
+		for (int32 a = 0; a < Todos.Num(); ++a)
+		{
+			for (int32 b = a + 1; b < Todos.Num(); ++b)
+			{
+				const FVector L = Todos[a]->GetActorTransform().InverseTransformPositionNoScale(Todos[b]->GetActorLocation());
+				if (FMath::Abs(L.X) < 500.f && FMath::Abs(L.Y) < 190.f && FMath::Abs(L.Z) < 150.f)
+				{
+					const FString Clave = Todos[a]->GetName() + Todos[b]->GetName();
+					if (!Ultimo.Contains(Clave) || Ahora - Ultimo[Clave] > 1.f)
+					{
+						Ultimo.Add(Clave, Ahora);
+						FFileHelper::SaveStringToFile(FString::Printf(TEXT("%.1f %s %s kmh=%.0f,%.0f\n"), Ahora, *Todos[a]->GetName(), *Todos[b]->GetName(),
+							Todos[a]->GetVelocity().Size() * 0.036f, Todos[b]->GetVelocity().Size() * 0.036f),
+							*(FPaths::ProjectSavedDir() / TEXT("choques.txt")), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM, &IFileManager::Get(), FILEWRITE_Append);
+					}
+				}
+			}
+		}
+	}
+
+	// Pruebas de rendimiento: -PruebaSinAnim / -PruebaSinSonido / -PruebaSinEfectos apagan eso en los bots (a los 5 s)
+	{
+		static bool bAplicado = false;
+		if (!bAplicado && GetWorld()->GetTimeSeconds() > 5.f)
+		{
+			bAplicado = true;
+			const bool bAnim = FParse::Param(FCommandLine::Get(), TEXT("PruebaSinAnim"));
+			const bool bSon = FParse::Param(FCommandLine::Get(), TEXT("PruebaSinSonido"));
+			const bool bEfe = FParse::Param(FCommandLine::Get(), TEXT("PruebaSinEfectos"));
+			for (TActorIterator<ACarreraVehiculo> It(GetWorld()); It; ++It)
+			{
+				if (!It->EsBot()) { continue; }
+				if (bAnim) { It->GetMesh()->bPauseAnims = true; It->GetMesh()->SetComponentTickInterval(1.f); }
+				TInlineComponentArray<UActorComponent*> Comps(*It);
+				for (UActorComponent* C : Comps)
+				{
+					if (bSon && C->IsA<UAudioComponent>()) { Cast<UAudioComponent>(C)->Stop(); C->Deactivate(); C->SetComponentTickEnabled(false); }
+					if (bEfe && (C->IsA<UFXSystemComponent>())) { C->Deactivate(); C->SetComponentTickEnabled(false); }
+					if (bEfe && C->IsA<ULightComponent>()) { Cast<ULightComponent>(C)->SetVisibility(false); }
+				}
+			}
+		}
+	}
 
 	// Pruebas de rendimiento: -MedirFPS escribe FPS y tiempos en el log cada 2 s; -SalirTras=40 cierra el juego
 	static const bool bMedir = FParse::Param(FCommandLine::Get(), TEXT("MedirFPS"));
@@ -359,6 +557,22 @@ void ACarreraGameMode::Tick(float DeltaSeconds)
 			UE_LOG(LogCarreras, Display, TEXT("MEDIR fps=%.1f peor=%.0fms juego=%.1fms render=%.1fms gpu=%.1fms | %s"),
 				Frames / (Ahora - Inicio), PeorFrame * 1000.0, FPlatformTime::ToMilliseconds(GGameThreadTime),
 				FPlatformTime::ToMilliseconds(GRenderThreadTime), FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles()), *Coche);
+			// tambien a un archivo: en Shipping no hay log (Saved/rendimiento.txt junto al juego o en AppData)
+			{
+				int32 NumCoches = 0;
+				for (TActorIterator<ACarreraVehiculo> It(GetWorld()); It; ++It) { ++NumCoches; }
+				const FString Linea = FString::Printf(TEXT("%.0f s  fps=%.1f  peor=%.0fms  juego=%.1fms  render=%.1fms  gpu=%.1fms  coches=%d\n"),
+					GetWorld()->GetRealTimeSeconds(), Frames / (Ahora - Inicio), PeorFrame * 1000.0, FPlatformTime::ToMilliseconds(GGameThreadTime),
+					FPlatformTime::ToMilliseconds(GRenderThreadTime), FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles()), NumCoches);
+				FString Partes;
+				for (int32 k = 0; k < Medidor::Num; ++k)
+				{
+					Partes += FString::Printf(TEXT(" %s=%.2f"), Medidor::Nombres[k], Medidor::Acumulado[k] * 1000.0 / FMath::Max(Frames, 1));
+					Medidor::Acumulado[k] = 0.0;
+				}
+				FFileHelper::SaveStringToFile(Linea.LeftChop(1) + TEXT(" |") + Partes + TEXT("\n"), *(FPaths::ProjectSavedDir() / TEXT("rendimiento.txt")),
+					FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM, &IFileManager::Get(), FILEWRITE_Append);
+			}
 			// clasificacion: posicion, coche, velocidad, vuelta y si es bot
 			FString Tabla;
 			for (TActorIterator<ACarreraVehiculo> It(GetWorld()); It; ++It)
@@ -459,9 +673,74 @@ void ACarreraGameMode::Tick(float DeltaSeconds)
 					const int32 I = ((E - FMath::RoundToInt(Metros * 100.f / 500.f)) % N + N) % N;
 					const FVector Dir = (Trazado[(I + 1) % N] - Trazado[I]).GetSafeNormal2D();
 					V->GetMesh()->SetPhysicsLinearVelocity(FVector::ZeroVector);
-					V->SetActorLocationAndRotation(Trazado[I] + FVector(0.f, 0.f, 80.f), Dir.Rotation(), false, nullptr, ETeleportType::ResetPhysics);
+					V->SetActorLocationAndRotation(Trazado[I] + FVector(0.f, 0.f, 80.f), Dir.Rotation(), false, nullptr, ETeleportType::TeleportPhysics);
+				V->GetMesh()->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
 					UE_LOG(LogCarreras, Display, TEXT("MEDIR entrada boxes: carril[0]=%s trazado entrada=%d coche en %d"), *CarrilBoxes[0].ToString(), E, I);
 				}
+			}
+		}
+	}
+
+	// Pruebas: -FinalPrueba=T termina la carrera del jugador a los T segundos (para ver la animacion final)
+	{
+		float TFin = 0.f;
+		if (FParse::Value(FCommandLine::Get(), TEXT("FinalPrueba="), TFin) && GetWorld()->GetTimeSeconds() > TFin)
+		{
+			APlayerController* PC = GetWorld()->GetFirstPlayerController();
+			ACarreraVehiculo* V = PC ? Cast<ACarreraVehiculo>(PC->GetPawn()) : nullptr;
+			if (V && !V->bCarreraTerminada)
+			{
+				V->TiemposVuelta = { 92.314f, 90.871f, 91.502f };
+				V->MejorVuelta = 90.871f;
+				V->bCarreraTerminada = true;
+				OrdenLlegada.AddUnique(V);
+				ApuntarCampeonato(V);
+			}
+		}
+	}
+
+	// Pruebas: -VistaAerea=X,Y,Z pone una camara cenital fija (para revisar el trazado desde arriba)
+	{
+		FString Vista;
+		static TWeakObjectPtr<ACameraActor> CamAerea;
+		if (FParse::Value(FCommandLine::Get(), TEXT("VistaAerea="), Vista, false) && GetWorld()->GetTimeSeconds() > 2.f)
+		{
+			TArray<FString> Partes;
+			Vista.ParseIntoArray(Partes, TEXT(","));
+			if (!CamAerea.IsValid() && Partes.Num() == 3)
+			{
+				const FVector Pos(FCString::Atof(*Partes[0]), FCString::Atof(*Partes[1]), FCString::Atof(*Partes[2]));
+				CamAerea = GetWorld()->SpawnActor<ACameraActor>(Pos, FRotator(-90.f, 0.f, 0.f));
+			}
+			APlayerController* PC = GetWorld()->GetFirstPlayerController();
+			if (PC && CamAerea.IsValid() && PC->GetViewTarget() != CamAerea.Get())
+			{
+				PC->SetViewTarget(CamAerea.Get());
+			}
+		}
+	}
+
+	// Pruebas: -VerBot sigue al primer bot con una camara de persecucion (para revisar spray, efectos y pilotaje de la IA)
+	if (FParse::Param(FCommandLine::Get(), TEXT("VerBot")) && GetWorld()->GetTimeSeconds() > 1.f)
+	{
+		static TWeakObjectPtr<ACameraActor> CamBot;
+		APlayerController* PC = GetWorld()->GetFirstPlayerController();
+		// el bot que va primero (asi se ve tambien el safety car delante de el)
+		TArray<ACarreraVehiculo*> OrdenVer;
+		GetClasificacion(OrdenVer);
+		for (ACarreraVehiculo* B : OrdenVer)
+		{
+			if (PC && B->EsBot())
+			{
+				if (!CamBot.IsValid())
+				{
+					CamBot = GetWorld()->SpawnActor<ACameraActor>();
+				}
+				const FVector Foco = B->GetActorLocation() + FVector(0.f, 0.f, 60.f);
+				const FVector Pos = Foco - B->GetActorForwardVector() * 750.f + FVector(0.f, 0.f, 220.f);
+				CamBot->SetActorLocationAndRotation(Pos, (Foco - Pos).Rotation());
+				if (PC->GetViewTarget() != CamBot.Get()) { PC->SetViewTarget(CamBot.Get()); }
+				break;
 			}
 		}
 	}
@@ -481,10 +760,33 @@ void ACarreraGameMode::Tick(float DeltaSeconds)
 					const float D = FVector::DistSquared2D(P, CarrilBoxes[i]);
 					if (D < Mejor) { Mejor = D; C = i; }
 				}
-				const FVector Objetivo = CarrilBoxes[FMath::Min(C + 3, CarrilBoxes.Num() - 1)];
+				FVector Objetivo = CarrilBoxes[FMath::Min(C + 3, CarrilBoxes.Num() - 1)];
+				// como los bots: al acercarse a su box, apuntar a la linea del box
+				if (AZonaPits* BoxP = GetBoxDe(V))
+				{
+					const FVector DirB = BoxP->GetActorForwardVector().GetSafeNormal2D();
+					const float DB = FVector::DotProduct(BoxP->GetActorLocation() - P, DirB);
+					if (DB > -300.f && DB < 7000.f)
+					{
+						const FVector EnBox = BoxP->GetActorLocation() + DirB * FMath::Max(450.f, DB * 0.3f);
+						Objetivo = FMath::Lerp(Objetivo, EnBox, FMath::Clamp((7000.f - DB) / 3000.f, 0.f, 1.f));
+					}
+				}
 				const FVector Local = V->GetActorTransform().InverseTransformPosition(Objetivo);
 				const float Angulo = FMath::RadiansToDegrees(FMath::Atan2(Local.Y, Local.X));
-				V->EntradaAcelerar(V->GetVelocidadKmh() < 110.f ? 0.7f : 0.f);
+				// frena hasta pararse en el cuadro de boxes mas cercano que tenga delante
+				float VelObjetivo = 110.f;
+				if (AZonaPits* MiBox = GetBoxDe(V))
+				{
+					const FVector Rel = V->GetActorTransform().InverseTransformPosition(MiBox->GetActorLocation());
+					if (Rel.X > -150.f && FMath::Abs(Rel.Y) < 1500.f)
+					{
+						VelObjetivo = FMath::Min(VelObjetivo, Rel.X < 120.f ? 0.f : FMath::Max(10.f, Rel.X / 45.f));
+					}
+				}
+				const float Kmh = V->GetVelocidadKmh();
+				V->EntradaAcelerar(Kmh < VelObjetivo - 3.f ? 0.7f : 0.f);
+				V->EntradaFrenar(Kmh > VelObjetivo + 3.f || VelObjetivo <= 0.f ? 1.f : 0.f);
 				V->GetVehicleMovementComponent()->SetSteeringInput(FMath::Clamp(Angulo / 25.f, -1.f, 1.f));
 				static float ProxLog = 0.f;
 				if (GetWorld()->GetTimeSeconds() >= ProxLog)
@@ -494,6 +796,95 @@ void ACarreraGameMode::Tick(float DeltaSeconds)
 						V->GetVelocidadKmh(), C, FMath::Sqrt(Mejor), *P.ToString());
 				}
 			}
+		}
+	}
+
+	// Pruebas: -PilotoPista conduce a los jugadores por el trazado con el perfil de velocidades de los bots
+	// (para ver en capturas lo que solo sale conduciendo: guia de curva, medidor de frenada...)
+	static const bool bPilotoPista = FParse::Param(FCommandLine::Get(), TEXT("PilotoPista"));
+	if (bPilotoPista && bSalidaDada && Trazado.Num() > 10 && VelocidadTrazado.Num() == Trazado.Num())
+	{
+		const int32 N = Trazado.Num();
+		for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+		{
+			ACarreraVehiculo* V = It->Get() ? Cast<ACarreraVehiculo>(It->Get()->GetPawn()) : nullptr;
+			if (!V)
+			{
+				continue;
+			}
+			const int32 C = PuntoTrazadoCercano(V->GetActorLocation());
+			const FVector Local = V->GetActorTransform().InverseTransformPosition(Trazado[(C + 8) % N]);
+			const float Angulo = FMath::RadiansToDegrees(FMath::Atan2(Local.Y, Local.X));
+			static const float Factor = [] { float F = 0.9f; FParse::Value(FCommandLine::Get(), TEXT("PilotoFactor="), F); return F; }();
+			const float Objetivo = VelocidadTrazado[(C + 2) % N] * 0.036f * Factor;
+			const float Kmh = V->GetVelocidadKmh();
+			V->EntradaAcelerar(Kmh < Objetivo ? 1.f : 0.f);
+			V->EntradaFrenar(Kmh > Objetivo + 8.f ? 1.f : 0.f);
+			V->GetVehicleMovementComponent()->SetSteeringInput(FMath::Clamp(Angulo / 20.f, -1.f, 1.f));
+		}
+	}
+
+	// Vuelta de honor: los jugadores que ya cruzaron la meta siguen rodando despacio por el trazado,
+	// sin pararse en la recta (asi no se amontonan los coches que llegan detras)
+	if (Trazado.Num() > 10 && VelocidadTrazado.Num() == Trazado.Num())
+	{
+		const int32 N = Trazado.Num();
+		for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+		{
+			ACarreraVehiculo* V = It->Get() ? Cast<ACarreraVehiculo>(It->Get()->GetPawn()) : nullptr;
+			if (!V || !V->bCarreraTerminada || V->bEnRepeticion)
+			{
+				continue;
+			}
+			V->bVueltaHonor = true;
+			const FVector P = V->GetActorLocation();
+			const int32 C = PuntoTrazadoCercano(P);
+			const FVector Local = V->GetActorTransform().InverseTransformPosition(Trazado[(C + 8) % N]);
+			const float Angulo = FMath::RadiansToDegrees(FMath::Atan2(Local.Y, Local.X));
+			float Objetivo = FMath::Min(VelocidadTrazado[(C + 2) % N] * 0.036f * 0.75f, 110.f);
+			// sin echarse encima del coche de delante
+			for (TActorIterator<ACarreraVehiculo> Ot(GetWorld()); Ot; ++Ot)
+			{
+				if (*Ot == V) continue;
+				const FVector L = V->GetActorTransform().InverseTransformPositionNoScale(Ot->GetActorLocation());
+				if (L.X > 0.f && L.X < 2500.f && FMath::Abs(L.Y) < 260.f)
+				{
+					Objetivo = FMath::Min(Objetivo, FMath::Max(0.f, Ot->GetVelocidadKmh() * (L.X < 1200.f ? 0.8f : 1.f) - (L.X < 700.f ? 20.f : 0.f)));
+				}
+			}
+			const float Kmh = V->GetVelocidadKmh();
+			V->ConducirAutomatico(Kmh < Objetivo - 2.f ? 0.6f : 0.f, Kmh > Objetivo + 6.f ? 0.7f : 0.f, FMath::Clamp(Angulo / 20.f, -1.f, 1.f));
+		}
+	}
+
+	// Pruebas: -PausaEn=8 abre el menu de pausa a los 8 s (el GameMode sigue contando para las capturas)
+	{
+		static float PausaEn = [] { float T = -1.f; FParse::Value(FCommandLine::Get(), TEXT("PausaEn="), T); return T; }();
+		if (PausaEn > 0.f && GetWorld()->GetRealTimeSeconds() >= PausaEn)
+		{
+			PausaEn = -1.f;
+			SetTickableWhenPaused(true);
+			if (ACarreraPlayerController* PCp = Cast<ACarreraPlayerController>(GetWorld()->GetFirstPlayerController()))
+			{
+				PCp->AlternarPausa();
+			}
+		}
+		if (PausaEn < 0.f && GetWorld()->IsPaused())
+		{
+			// en pausa solo se atienden las capturas y la salida de las pruebas
+			static float CapturaPausa = [] { float T = -1.f; FString L; if (FParse::Value(FCommandLine::Get(), TEXT("CapturaEn="), L, false)) { T = FCString::Atof(*L.Right(L.Len() - L.Find(TEXT(","), ESearchCase::IgnoreCase, ESearchDir::FromEnd) - 1)); } return T; }();
+			if (CapturaPausa > 0.f && GetWorld()->GetRealTimeSeconds() >= CapturaPausa)
+			{
+				FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("captura_%.0f.png"), CapturaPausa), true, false);
+				CapturaPausa = -1.f;
+			}
+			float Salir = -1.f;
+			FParse::Value(FCommandLine::Get(), TEXT("SalirTras="), Salir);
+			if (Salir > 0.f && GetWorld()->GetRealTimeSeconds() > Salir)
+			{
+				FPlatformMisc::RequestExit(false);
+			}
+			return;
 		}
 	}
 
@@ -514,7 +905,7 @@ void ACarreraGameMode::Tick(float DeltaSeconds)
 		}
 		if (Capturas.Num() > 0 && GetWorld()->GetRealTimeSeconds() >= Capturas[0])
 		{
-			FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("captura_%.0f.png"), Capturas[0]), true, false);
+			FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("captura_%s.png"), *FString::SanitizeFloat(Capturas[0]).Replace(TEXT("."), TEXT("_"))), true, false);
 			Capturas.RemoveAt(0);
 		}
 	}
@@ -540,6 +931,11 @@ void ACarreraGameMode::DarSalida()
 {
 	bSalidaDada = true;
 	TiempoSalida = GetWorld()->GetTimeSeconds();
+	// rugido de la salida (grabacion real con el eco del circuito)
+	if (USoundBase* Rugido = LoadObject<USoundBase>(nullptr, TEXT("/Game/JuegoCarreras/Audio/F1_Salida.F1_Salida")))
+	{
+		UGameplayStatics::PlaySound2D(this, Rugido, 0.55f * AjustesJuego::Volumen(AjustesJuego::EOpcion::VolumenEfectos));
+	}
 	for (TActorIterator<ACarreraVehiculo> It(GetWorld()); It; ++It)
 	{
 		It->SetPuedeConducir(true);
@@ -556,6 +952,10 @@ void ACarreraGameMode::BeginPlay()
 		if (GI->bVieneDelMenu)
 		{
 			NumeroVueltas = FMath::Max(1, GI->Vueltas);
+		}
+		if (GI->bCampeonatoActivo && GI->bSesionClasificacion)
+		{
+			NumeroVueltas = 2;   // clasificacion: una vuelta para coger ritmo y otra lanzada (cuenta la mejor)
 		}
 	}
 
@@ -580,7 +980,59 @@ void ACarreraGameMode::BeginPlay()
 	{
 		GetWorld()->SpawnActor<ALucesPista>(ALucesPista::StaticClass(), FTransform::Identity);
 	}
+	// Ambiente de carrera: algo mas de color y contraste, bloom suave, vineta ligera y poco desenfoque de
+	// movimiento (el de serie emborronaba el coche y la pista). No toca la exposicion (la lleva ACicloDia).
+	if (!FParse::Param(FCommandLine::Get(), TEXT("SinAmbiente")))
+	{
+		if (APostProcessVolume* PP = GetWorld()->SpawnActor<APostProcessVolume>())
+		{
+			PP->bUnbound = true;
+			PP->Priority = -1.f;   // por debajo de cualquier volumen que ya traiga el mapa
+			FPostProcessSettings& S = PP->Settings;
+			S.bOverride_ColorSaturation = true;   S.ColorSaturation = FVector4(1.08f, 1.08f, 1.1f, 1.f);
+			S.bOverride_ColorContrast = true;     S.ColorContrast = FVector4(1.06f, 1.06f, 1.06f, 1.f);
+			S.bOverride_BloomIntensity = true;    S.BloomIntensity = 0.85f;
+			S.bOverride_VignetteIntensity = true; S.VignetteIntensity = 0.42f;
+			S.bOverride_MotionBlurAmount = true;  S.MotionBlurAmount = 0.22f;
+			S.bOverride_MotionBlurMax = true;     S.MotionBlurMax = 3.f;
+			S.bOverride_SceneFringeIntensity = true; S.SceneFringeIntensity = 0.25f;
+			if (UCarreraGameInstance::HayLluvia(this))
+			{
+				// cielo cubierto: colores lavados, tono frio y mas bloom de los focos en el agua
+				S.ColorSaturation = FVector4(0.72f, 0.74f, 0.8f, 1.f);
+				S.ColorContrast = FVector4(0.94f, 0.94f, 0.96f, 1.f);
+				S.bOverride_ColorGain = true; S.ColorGain = FVector4(0.86f, 0.9f, 1.f, 1.f);
+				S.BloomIntensity = 1.3f;
+				S.VignetteIntensity = 0.55f;
+			}
+		}
+	}
+	if (UCarreraGameInstance::HayLluvia(this))
+	{
+		// niebla de lluvia: densa y gris, se traga el fondo
+		bool bHayNiebla = false;
+		for (TActorIterator<AExponentialHeightFog> It(GetWorld()); It; ++It)
+		{
+			if (UExponentialHeightFogComponent* N = It->GetComponent())
+			{
+				N->SetFogDensity(FMath::Max(N->FogDensity * 4.f, 0.035f));
+				N->SetFogInscatteringColor(FLinearColor(0.32f, 0.35f, 0.4f));
+				N->SetFogHeightFalloff(0.08f);
+				bHayNiebla = true;
+			}
+		}
+		if (!bHayNiebla)
+		{
+			if (AExponentialHeightFog* F = GetWorld()->SpawnActor<AExponentialHeightFog>())
+			{
+				F->GetComponent()->SetFogDensity(0.035f);
+				F->GetComponent()->SetFogInscatteringColor(FLinearColor(0.32f, 0.35f, 0.4f));
+				F->GetComponent()->SetFogHeightFalloff(0.08f);
+			}
+		}
+	}
 	CalcularVelocidades();
+	Reproductor = GetWorld()->SpawnActor<AReproductorCarrera>();
 	if (ATrazadoPista::ObtenerCarrilBoxes(GetWorld(), CarrilBoxes))
 	{
 		for (const FVector& P : CarrilBoxes)
@@ -589,10 +1041,12 @@ void ACarreraGameMode::BeginPlay()
 		}
 		CajaCarrilBoxes = CajaCarrilBoxes.ExpandBy(FVector(800.f, 800.f, 5000.f));
 		CrearMuroBoxes();
+		DespejarCarrilBoxes();
 	}
 	ColocarSenalesFrenado();
 	CrearSegundoJugador();
 	CrearBots();
+	CrearBoxesEquipos();
 
 	if (NumeroCheckpoints == 0)
 	{
@@ -602,7 +1056,7 @@ void ACarreraGameMode::BeginPlay()
 
 void ACarreraGameMode::CheckpointAlcanzado(ACarreraVehiculo* Vehiculo, ACarreraCheckpoint* Checkpoint)
 {
-	if (!Vehiculo || !Checkpoint || Vehiculo->bCarreraTerminada || NumeroCheckpoints == 0)
+	if (!Vehiculo || !Checkpoint || Vehiculo->bCarreraTerminada || NumeroCheckpoints == 0 || Vehiculo->bEnRepeticion)
 	{
 		return;
 	}
@@ -640,6 +1094,10 @@ void ACarreraGameMode::CheckpointAlcanzado(ACarreraVehiculo* Vehiculo, ACarreraC
 		Vehiculo->MejorVuelta = TiempoVuelta;
 	}
 	AlCompletarVuelta.Broadcast(Vehiculo, Vehiculo->VueltaActual, TiempoVuelta);
+	if (const AControladorBot* BotV = Cast<AControladorBot>(Vehiculo->GetController()))
+	{
+		UE_LOG(LogCarreras, Display, TEXT("VUELTA_BOT %s vuelta=%d habilidad=%.3f tiempo=%.3f"), *Vehiculo->NombrePiloto, Vehiculo->VueltaActual, BotV->Habilidad, TiempoVuelta);
+	}
 
 	if (Vehiculo->VueltaActual >= NumeroVueltas)
 	{
@@ -650,12 +1108,40 @@ void ACarreraGameMode::CheckpointAlcanzado(ACarreraVehiculo* Vehiculo, ACarreraC
 		}
 		Vehiculo->bCarreraTerminada = true;
 		OrdenLlegada.AddUnique(Vehiculo);
+		if (!Vehiculo->EsBot())
+		{
+			ApuntarCampeonato(Vehiculo);
+		}
 		AlTerminarCarrera.Broadcast(Vehiculo, Total);
 		return;
 	}
 
 	Vehiculo->VueltaActual++;
 	Vehiculo->TiempoInicioVuelta = Ahora;
+}
+
+void ACarreraGameMode::ApuntarCampeonato(ACarreraVehiculo* Jugador)
+{
+	UCarreraGameInstance* GI = GetGameInstance<UCarreraGameInstance>();
+	if (!GI || !GI->bCampeonatoActivo)
+	{
+		return;
+	}
+	if (GI->bSesionClasificacion)
+	{
+		GI->TerminarClasificacion(Jugador->MejorVuelta);
+		return;
+	}
+	// los que no han llegado quedan en el orden en el que van en pista cuando cruza el jugador
+	TArray<ACarreraVehiculo*> Orden;
+	GetClasificacion(Orden);
+	TArray<int32> Indices;
+	for (const ACarreraVehiculo* C : Orden)
+	{
+		const int32 I = C->EsBot() ? C->IndicePiloto : 0;
+		if (I >= 0) { Indices.AddUnique(I); }
+	}
+	GI->RegistrarCarrera(Indices);
 }
 
 void ACarreraGameMode::AlChocarCoche(AActor* Propio, AActor* Otro, FVector Impulso, const FHitResult& Hit)
@@ -699,6 +1185,186 @@ void ACarreraGameMode::ColocarBoxes()
 		}
 		break;
 	}
+}
+
+void ACarreraGameMode::CrearBoxesEquipos()
+{
+	const UCarreraGameInstance* GI = Cast<UCarreraGameInstance>(GetGameInstance());
+	TArray<AZonaPits*> Previos;
+	for (TActorIterator<AZonaPits> It(GetWorld()); It; ++It)
+	{
+		Previos.Add(*It);
+	}
+	const int32 N = CarrilBoxes.Num();
+	if (Previos.Num() == 0 || N < 10 || !GI)
+	{
+		return;
+	}
+	const int32 Coches = FMath::Clamp(GI->GetNumeroBots() + GI->GetNumeroJugadores(), 1, 22);
+	// distancia acumulada por el carril
+	TArray<float> Arco;
+	Arco.SetNum(N);
+	Arco[0] = 0.f;
+	for (int32 i = 1; i < N; ++i)
+	{
+		Arco[i] = Arco[i - 1] + FVector::Dist2D(CarrilBoxes[i - 1], CarrilBoxes[i]);
+	}
+	auto PuntoEnArco = [&](float S, FVector& OutPos, FVector& OutDir)
+	{
+		int32 i = 0;
+		while (i < N - 2 && Arco[i + 1] < S) ++i;
+		const float Tramo = FMath::Max(Arco[i + 1] - Arco[i], 1.f);
+		OutPos = FMath::Lerp(CarrilBoxes[i], CarrilBoxes[i + 1], FMath::Clamp((S - Arco[i]) / Tramo, 0.f, 1.f));
+		OutDir = (CarrilBoxes[i + 1] - CarrilBoxes[i]).GetSafeNormal2D();
+	};
+	// el box colocado en el mapa marca el centro de la fila
+	int32 K = 0;
+	float Mejor = TNumericLimits<float>::Max();
+	for (int32 i = 0; i < N; ++i)
+	{
+		const float D = FVector::DistSquared2D(CarrilBoxes[i], Previos[0]->GetActorLocation());
+		if (D < Mejor) { Mejor = D; K = i; }
+	}
+	const float Paso = 1700.f;
+	const float Margen = 3500.f;   // ni en la entrada ni en la salida del carril
+	TArray<float> Sitios;
+	for (int32 j = 0; Sitios.Num() < Coches && j < 80; ++j)
+	{
+		const int32 Desp = (j % 2 == 0) ? j / 2 : -(j / 2 + 1);
+		const float S = Arco[K] + Desp * Paso;
+		if (S > Margen && S < Arco[N - 1] - Margen)
+		{
+			Sitios.Add(S);
+		}
+	}
+	if (Sitios.Num() < 2)
+	{
+		return;
+	}
+	// sitio libre a cada lado del carril (para sacar los boxes de la via de paso si cabe)
+	FCollisionObjectQueryParams Tipos;
+	Tipos.AddObjectTypesToQuery(ECC_WorldStatic);
+	Tipos.AddObjectTypesToQuery(ECC_WorldDynamic);
+	FCollisionQueryParams Q(TEXT("BoxesEquipos"), false);
+	for (AZonaPits* P : Previos) Q.AddIgnoredActor(P);
+	float LibreMin[2] = { 1500.f, 1500.f };
+	for (float S : Sitios)
+	{
+		for (float d = -600.f; d <= 600.f; d += 600.f)
+		{
+			FVector Pos, Dir;
+			PuntoEnArco(S + d, Pos, Dir);
+			const FVector Der(-Dir.Y, Dir.X, 0.f);
+			for (int32 Lado = 0; Lado < 2; ++Lado)
+			{
+				const FVector Ini = Pos + FVector(0.f, 0.f, 90.f);
+				FHitResult Hit;
+				const float L = GetWorld()->LineTraceSingleByObjectType(Hit, Ini, Ini + Der * (Lado == 0 ? 1500.f : -1500.f), Tipos, Q) ? Hit.Distance : 1500.f;
+				LibreMin[Lado] = FMath::Min(LibreMin[Lado], L);
+			}
+		}
+	}
+	const int32 LadoBueno = LibreMin[0] >= LibreMin[1] ? 0 : 1;
+	float Lateral = FMath::Min(LibreMin[LadoBueno] - 480.f, 650.f);
+	Lateral = Lateral < 350.f ? 0.f : Lateral * (LadoBueno == 0 ? 1.f : -1.f);
+	UE_LOG(LogCarreras, Display, TEXT("Boxes por coche: %d sitios, libre der=%.0f izq=%.0f, desplazados %.0f cm"), Sitios.Num(), LibreMin[0], LibreMin[1], Lateral);
+
+	for (AZonaPits* P : Previos)
+	{
+		P->Destroy();
+	}
+	Sitios.Sort();
+	FActorSpawnParameters SP;
+	SP.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	for (float S : Sitios)
+	{
+		FVector Pos, Dir;
+		PuntoEnArco(S, Pos, Dir);
+		const FVector Der(-Dir.Y, Dir.X, 0.f);
+		if (AZonaPits* Box = GetWorld()->SpawnActor<AZonaPits>(Pos + Der * Lateral + FVector(0.f, 0.f, 100.f), Dir.Rotation(), SP))
+		{
+			Box->SetTamano(1300.f, 720.f);
+			Box->SetLibre();
+			BoxesEquipos.Add(Box);
+		}
+	}
+	// los mas cercanos al box original quedan para los jugadores
+	BoxesEquipos.Sort([&](const AZonaPits& A, const AZonaPits& B)
+	{
+		return FVector::DistSquared2D(A.GetActorLocation(), CarrilBoxes[K]) < FVector::DistSquared2D(B.GetActorLocation(), CarrilBoxes[K]);
+	});
+	BoxesReservadosJugadores = FMath::Min(GI->GetNumeroJugadores(), BoxesEquipos.Num() - 1);
+}
+
+AZonaPits* ACarreraGameMode::GetBoxDe(const ACarreraVehiculo* V)
+{
+	if (!V)
+	{
+		return nullptr;
+	}
+	if (BoxesEquipos.Num() == 0)
+	{
+		// box unico (colocado a mano o por ColocarBoxes): para todos
+		return TActorIterator<AZonaPits>(GetWorld()) ? *TActorIterator<AZonaPits>(GetWorld()) : nullptr;
+	}
+	for (AZonaPits* B : BoxesEquipos)
+	{
+		if (B && B->GetDueno() == V)
+		{
+			return B;
+		}
+	}
+	const bool bJugador = !V->EsBot();
+	const FEscuderia E = Escuderias::De(V->GetClass()->GetName());
+	// compañero ya colocado: el box libre mas cercano al suyo
+	AZonaPits* Elegido = nullptr;
+	if (!bJugador)
+	{
+		for (AZonaPits* B : BoxesEquipos)
+		{
+			if (B && B->GetDueno() && B->GetDueno()->EsBot() && B->GetDueno()->GetClass() == V->GetClass())
+			{
+				float MejorD = TNumericLimits<float>::Max();
+				for (int32 i = BoxesReservadosJugadores; i < BoxesEquipos.Num(); ++i)
+				{
+					AZonaPits* L = BoxesEquipos[i];
+					const float D = L && !L->GetDueno() ? FVector::DistSquared2D(L->GetActorLocation(), B->GetActorLocation()) : TNumericLimits<float>::Max();
+					if (D < MejorD) { MejorD = D; Elegido = L; }
+				}
+				break;
+			}
+		}
+	}
+	for (int32 Pasada = 0; Pasada < 2 && !Elegido; ++Pasada)
+	{
+		for (int32 i = 0; i < BoxesEquipos.Num() && !Elegido; ++i)
+		{
+			const bool bReservado = i < BoxesReservadosJugadores;
+			if (BoxesEquipos[i] && !BoxesEquipos[i]->GetDueno() && (Pasada == 1 || bReservado == bJugador))
+			{
+				Elegido = BoxesEquipos[i];
+			}
+		}
+	}
+	if (!Elegido)
+	{
+		return nullptr;
+	}
+	if (bJugador)
+	{
+		const UCarreraGameInstance* GI = Cast<UCarreraGameInstance>(GetGameInstance());
+		int32 Num = 1;
+		if (const APlayerController* PC = Cast<APlayerController>(V->GetController()))
+		{
+			Num = PC->GetLocalPlayer() ? PC->GetLocalPlayer()->GetLocalPlayerIndex() + 1 : 1;
+		}
+		Elegido->SetDueno(V, (GI && GI->GetNumeroJugadores() > 1) ? FString::Printf(TEXT("J%d"), Num) : FString(TEXT("TU BOX")), FLinearColor(0.1f, 0.85f, 1.f));
+	}
+	else
+	{
+		Elegido->SetDueno(V, FString(E.Codigo), Escuderias::Acento(E));
+	}
+	return Elegido;
 }
 
 // ---------------------------------------------------------------- Pantalla dividida
@@ -1116,4 +1782,322 @@ bool ACarreraGameMode::GetProximaCurva(const ACarreraVehiculo* Vehiculo, float& 
 	}
 	OutDistancia = Mejor;
 	return Mejor < TNumericLimits<float>::Max();
+}
+
+bool ACarreraGameMode::GetGuiaFrenada(const ACarreraVehiculo* Vehiculo, float& OutDistFreno, float& OutVelCurvaKmh, float& OutExceso) const
+{
+	const int32 N = Trazado.Num();
+	if (!Vehiculo || N < 10 || VelocidadTrazado.Num() != N)
+	{
+		return false;
+	}
+	const int32 Aqui = PuntoMasCercano(Trazado, Vehiculo->GetActorLocation());
+	const FVector Dir = (Trazado[(Aqui + 1) % N] - Trazado[(Aqui - 1 + N) % N]).GetSafeNormal2D();
+	if (FVector::DotProduct(Dir, Vehiculo->GetActorForwardVector()) < 0.3f)
+	{
+		return false;
+	}
+	// el perfil ya lleva las frenadas (se calcula hacia atras desde cada curva): el punto de frenada es
+	// el primero por delante donde la velocidad recomendada baja de la que llevas
+	const float Vel = Vehiculo->GetVelocidadKmh() / 0.036f;
+	OutExceso = Vel / FMath::Max(VelocidadTrazado[Aqui], 1.f);
+	OutDistFreno = -1.f;
+	float Minima = VelocidadTrazado[Aqui];
+	float S = 0.f;
+	for (int32 k = 1; k < N; ++k)
+	{
+		const int32 i = (Aqui + k) % N;
+		S += FVector::Dist2D(Trazado[(i - 1 + N) % N], Trazado[i]);
+		if (OutDistFreno < 0.f && VelocidadTrazado[i] < Vel * 0.97f)
+		{
+			OutDistFreno = S;
+		}
+		Minima = FMath::Min(Minima, VelocidadTrazado[i]);
+		if ((OutDistFreno >= 0.f && S > OutDistFreno + 12000.f) || S > 40000.f)
+		{
+			break;
+		}
+	}
+	OutVelCurvaKmh = Minima * 0.036f;
+	return true;
+}
+
+// El modelo del circuito trae barreras y objetos sueltos encima del carril de boxes (p. ej. la cuna de
+// chevrones de la entrada) que impiden pasar: se quitan los objetos pequenos que tocan la linea central.
+void ACarreraGameMode::DespejarCarrilBoxes()
+{
+	UWorld* W = GetWorld();
+	TSet<UPrimitiveComponent*> Quitados;
+	FCollisionObjectQueryParams Tipos;
+	Tipos.AddObjectTypesToQuery(ECC_WorldStatic);
+	Tipos.AddObjectTypesToQuery(ECC_WorldDynamic);
+	if (FParse::Param(FCommandLine::Get(), TEXT("DepurarCuna")))
+	{
+		TArray<FOverlapResult> Res;
+		W->OverlapMultiByObjectType(Res, FVector(62300.f, 14350.f, 1080.f), FQuat::Identity, Tipos, FCollisionShape::MakeSphere(500.f));
+		for (const FOverlapResult& R : Res)
+		{
+			if (UPrimitiveComponent* C = R.GetComponent())
+			{
+				UE_LOG(LogCarreras, Display, TEXT("CUNA %s.%s %s ext %s veh=%d"), C->GetOwner() ? *C->GetOwner()->GetName() : TEXT("-"), *C->GetName(),
+					*C->Bounds.Origin.ToString(), *C->Bounds.BoxExtent.ToString(), int32(C->GetCollisionResponseToChannel(ECC_Vehicle)));
+			}
+		}
+	}
+	for (int32 i = 0; i + 1 < CarrilBoxes.Num(); ++i)
+	{
+		const FVector A = CarrilBoxes[i], B = CarrilBoxes[i + 1];
+		const int32 Pasos = FMath::Max(1, FMath::CeilToInt(FVector::Dist2D(A, B) / 150.f));
+		for (int32 k = 0; k < Pasos; ++k)
+		{
+			const FVector P = FMath::Lerp(A, B, float(k) / Pasos);
+			TArray<FOverlapResult> Res;
+			W->OverlapMultiByObjectType(Res, P + FVector(0.f, 0.f, 90.f), FQuat::Identity, Tipos, FCollisionShape::MakeSphere(160.f));
+			for (const FOverlapResult& R : Res)
+			{
+				UPrimitiveComponent* C = R.GetComponent();
+				if (!C || Quitados.Contains(C) || C->GetOwner() == nullptr || C->GetOwner()->IsA<APawn>() || C->GetOwner()->IsA<AZonaPits>()
+					|| C->GetCollisionResponseToChannel(ECC_Vehicle) != ECR_Block)
+				{
+					continue;
+				}
+				const FBoxSphereBounds Bo = C->Bounds;
+				// solo objetos sueltos: ni el suelo/pista (enormes) ni bordillos planos
+				if (Bo.BoxExtent.X > 2500.f || Bo.BoxExtent.Y > 2500.f || Bo.BoxExtent.Z < 30.f)
+				{
+					continue;
+				}
+				Quitados.Add(C);
+				C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+				C->SetVisibility(false, true);
+				UE_LOG(LogCarreras, Display, TEXT("Carril de boxes: quitado %s.%s en %s (ext %s)"), *C->GetOwner()->GetName(), *C->GetName(),
+					*Bo.Origin.ToString(), *Bo.BoxExtent.ToString());
+			}
+		}
+	}
+}
+
+// ---------------------------------------------------------------- banderas amarillas y safety car
+
+namespace
+{
+	constexpr float DuracionAmarilla = 12.f;
+	constexpr float DuracionSC = 50.f;            // segundos con el safety car liderando
+	constexpr float DuracionEntrada = 7.f;        // "entra en boxes esta vuelta": luces apagadas y se va
+	constexpr float HuecoSC = 3200.f;             // cm entre el safety car y el lider
+	constexpr float HuecoCoches = 2600.f;         // cm entre coches en fila
+}
+
+int32 ACarreraGameMode::IndiceTrazadoPorDistancia(float D) const
+{
+	const int32 N = DistanciaTrazado.Num();
+	if (N == 0 || LargoVuelta <= 0.f)
+	{
+		return 0;
+	}
+	D = FMath::Fmod(D + DistanciaMeta + 4.f * LargoVuelta, LargoVuelta);
+	int32 Lo = 0, Hi = N - 1;
+	while (Hi - Lo > 1)
+	{
+		const int32 Mid = (Lo + Hi) / 2;
+		(DistanciaTrazado[Mid] <= D ? Lo : Hi) = Mid;
+	}
+	return Lo;
+}
+
+void ACarreraGameMode::RegistrarIncidente(ACarreraVehiculo* V)
+{
+	if (!V || !bSalidaDada || V->bCarreraTerminada || V->VueltaActual < 1 || V->bEnRepeticion || Trazado.Num() < 10)
+	{
+		return;
+	}
+	const float D = DistanciaTrazado[PuntoTrazadoCercano(V->GetActorLocation())];
+	Amarillas.Add({ D, static_cast<float>(GetWorld()->GetTimeSeconds()) + DuracionAmarilla });
+	UE_LOG(LogCarreras, Display, TEXT("BANDERA amarilla por %s en %.0f m"), *V->GetName(), D / 100.f);
+	// un incidente puede traer el safety car (como mucho dos por carrera y no en la ultima vuelta)
+	ACarreraVehiculo* Lider = nullptr;
+	TArray<ACarreraVehiculo*> Orden;
+	GetClasificacion(Orden);
+	Lider = Orden.Num() > 0 ? Orden[0] : nullptr;
+	const bool bQuedan = Lider && Lider->VueltaActual < NumeroVueltas;
+	if (EstadoSC == 0 && DesplegarEn < 0.f && SafetyCarsUsados < 2 && bQuedan && GetWorld()->GetTimeSeconds() - TiempoSalida > 20.f
+		&& FMath::FRand() < 0.4f)
+	{
+		DesplegarEn = GetWorld()->GetTimeSeconds() + 2.5f;
+	}
+}
+
+void ACarreraGameMode::DesplegarSafetyCar()
+{
+	TArray<ACarreraVehiculo*> Orden;
+	GetClasificacion(Orden);
+	if (EstadoSC != 0 || Orden.Num() == 0 || Trazado.Num() < 10)
+	{
+		return;
+	}
+	++SafetyCarsUsados;
+	EstadoSC = 1;
+	FinEstadoSC = GetWorld()->GetTimeSeconds() + DuracionSC;
+	// sale unos 250 m por delante del lider
+	ProgresoSC = GetProgreso(Orden[0]) + 25000.f;
+	VelocidadSC = 4000.f;
+	if (!SafetyCar)
+	{
+		SafetyCar = GetWorld()->SpawnActor<ASafetyCar>();
+	}
+	SafetyCar->SetActorHiddenInGame(false);
+	SafetyCar->SetLuces(true);
+	UE_LOG(LogCarreras, Display, TEXT("BANDERA safety car desplegado"));
+}
+
+float ACarreraGameMode::GetLimiteSafetyCarKmh(const ACarreraVehiculo* V) const
+{
+	const float* L = LimitesSC.Find(V);
+	return L ? *L : 0.f;
+}
+
+bool ACarreraGameMode::HayAmarilla(const ACarreraVehiculo* V, float* OutDistancia) const
+{
+	if (!V || Amarillas.Num() == 0 || Trazado.Num() < 10)
+	{
+		return false;
+	}
+	const float Aqui = DistanciaTrazado[PuntoTrazadoCercano(V->GetActorLocation())];
+	for (const FAmarilla& A : Amarillas)
+	{
+		float Delante = A.Distancia - Aqui;
+		if (Delante < -LargoVuelta * 0.5f) { Delante += LargoVuelta; }
+		if (Delante > LargoVuelta * 0.5f) { Delante -= LargoVuelta; }
+		// desde 350 m antes hasta 80 m despues del incidente
+		if (Delante > -8000.f && Delante < 35000.f)
+		{
+			if (OutDistancia) { *OutDistancia = FMath::Max(0.f, Delante / 100.f); }
+			return true;
+		}
+	}
+	return false;
+}
+
+void ACarreraGameMode::ActualizarBanderas(float Dt)
+{
+	UWorld* W = GetWorld();
+	const float Ahora = W->GetTimeSeconds();
+	Amarillas.RemoveAll([Ahora](const FAmarilla& A) { return A.Fin < Ahora; });
+	LimitesSC.Reset();
+	if (!bSalidaDada || Trazado.Num() < 10 || LargoVuelta <= 0.f)
+	{
+		return;
+	}
+
+	// Pruebas: -SafetyCarEn=T despliega el safety car a los T s; -AmarillaEn=T provoca un incidente del primer bot
+	static float TSC = [] { float T = -1.f; FParse::Value(FCommandLine::Get(), TEXT("SafetyCarEn="), T); return T; }();
+	if (TSC > 0.f && Ahora > TSC) { TSC = -1.f; DesplegarSafetyCar(); }
+	static float TAm = [] { float T = -1.f; FParse::Value(FCommandLine::Get(), TEXT("AmarillaEn="), T); return T; }();
+	if (TAm > 0.f && Ahora > TAm)
+	{
+		TAm = -1.f;
+		for (TActorIterator<ACarreraVehiculo> It(W); It; ++It) { if (It->EsBot()) { RegistrarIncidente(*It); break; } }
+	}
+	if (DesplegarEn > 0.f && Ahora >= DesplegarEn)
+	{
+		DesplegarEn = -1.f;
+		DesplegarSafetyCar();
+	}
+
+	// coches parados en pista: amarilla en su sitio mientras sigan ahi
+	for (TActorIterator<ACarreraVehiculo> It(W); It; ++It)
+	{
+		ACarreraVehiculo* V = *It;
+		const ACocheF1* F1 = Cast<ACocheF1>(V);
+		const bool bCuenta = V->VueltaActual >= 1 && !V->bCarreraTerminada && !V->bEnRepeticion && !(F1 && F1->IsEnParada())
+			&& !EstaEnCarrilBoxes(V->GetActorLocation());
+		float& T = TiempoParado.FindOrAdd(V);
+		T = (bCuenta && V->GetVelocidadKmh() < 15.f) ? T + Dt : 0.f;
+		if (T > 1.5f)
+		{
+			const float D = DistanciaTrazado[PuntoTrazadoCercano(V->GetActorLocation())];
+			FAmarilla* Ya = Amarillas.FindByPredicate([D](const FAmarilla& A) { return FMath::Abs(A.Distancia - D) < 5000.f; });
+			if (Ya) { Ya->Fin = FMath::Max(Ya->Fin, Ahora + 6.f); }
+			else { Amarillas.Add({ D, Ahora + 6.f }); }
+		}
+	}
+
+	// ---- safety car
+	if (EstadoSC == 0)
+	{
+		return;
+	}
+	if (EstadoSC == 3)
+	{
+		if (Ahora > FinEstadoSC) { EstadoSC = 0; }
+		return;
+	}
+	if (Ahora > FinEstadoSC)
+	{
+		if (EstadoSC == 1)
+		{
+			EstadoSC = 2;
+			FinEstadoSC = Ahora + DuracionEntrada;
+			if (SafetyCar) { SafetyCar->SetLuces(false); }
+		}
+		else
+		{
+			// bandera verde: el safety car desaparece (entra en boxes) y se puede volver a correr
+			EstadoSC = 3;
+			FinEstadoSC = Ahora + 3.f;
+			if (SafetyCar) { SafetyCar->SetActorHiddenInGame(true); }
+			UE_LOG(LogCarreras, Display, TEXT("BANDERA verde"));
+			return;
+		}
+	}
+	// el safety car avanza por el trazado: ~160 km/h, mas despacio en las curvas lentas; al irse, acelera
+	const int32 I = IndiceTrazadoPorDistancia(ProgresoSC);
+	const float Ritmo = EstadoSC == 2 ? 6500.f : 4400.f;
+	const float VelCurva = VelocidadTrazado.IsValidIndex(I) ? VelocidadTrazado[(I + 2) % VelocidadTrazado.Num()] * 0.72f : Ritmo;
+	VelocidadSC = FMath::FInterpTo(VelocidadSC, FMath::Min(Ritmo, VelCurva), Dt, 1.5f);
+	ProgresoSC += VelocidadSC * Dt;
+	if (SafetyCar)
+	{
+		const int32 N = Trazado.Num();
+		const int32 J = (I + 1) % N;
+		const float D0 = DistanciaTrazado[I];
+		float D1 = DistanciaTrazado[J];
+		if (D1 < D0) { D1 += LargoVuelta; }
+		const float Aqui = FMath::Fmod(ProgresoSC + DistanciaMeta + 4.f * LargoVuelta, LargoVuelta);
+		const float Alfa = FMath::Clamp((Aqui - D0) / FMath::Max(D1 - D0, 1.f), 0.f, 1.f);
+		FVector Pos = FMath::Lerp(Trazado[I], Trazado[J], Alfa);
+		const FVector Dir = (Trazado[(I + 3) % N] - Trazado[(I - 2 + N) % N]).GetSafeNormal();
+		FHitResult Hit;
+		FCollisionQueryParams Q(SCENE_QUERY_STAT(SafetyCar), false, SafetyCar);
+		if (W->LineTraceSingleByChannel(Hit, Pos + FVector(0.f, 0.f, 400.f), Pos - FVector(0.f, 0.f, 600.f), ECC_Visibility, Q))
+		{
+			Pos.Z = Hit.ImpactPoint.Z;
+		}
+		const FRotator Rot = Dir.Rotation();
+		SafetyCar->SetActorLocationAndRotation(Pos, FRotator(Rot.Pitch, Rot.Yaw, 0.f));
+	}
+	if (EstadoSC != 1)
+	{
+		return;
+	}
+	// el peloton en fila india detras: cada coche puede ir a la velocidad del de delante, mas si esta lejos
+	TArray<ACarreraVehiculo*> Orden;
+	GetClasificacion(Orden);
+	float ProgDelante = ProgresoSC;
+	float VelDelante = VelocidadSC;
+	float Hueco = HuecoSC;
+	for (ACarreraVehiculo* V : Orden)
+	{
+		if (V->bCarreraTerminada || EstaEnCarrilBoxes(V->GetActorLocation()))
+		{
+			continue;
+		}
+		const float P = GetProgreso(V);
+		const float Gap = ProgDelante - P;
+		const float Limite = FMath::Clamp(VelDelante + FMath::Clamp((Gap - Hueco) * 1.1f, -2500.f, 3500.f), 500.f, 7000.f);
+		LimitesSC.Add(V, Limite * 0.036f);
+		ProgDelante = P;
+		VelDelante = FMath::Max(0.f, FVector::DotProduct(V->GetVelocity(), V->GetActorForwardVector()));
+		Hueco = HuecoCoches;
+	}
 }
