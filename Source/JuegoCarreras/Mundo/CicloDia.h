@@ -71,5 +71,12 @@ private:
 	void ActualizarLuces(bool bForzar);
 
 	bool bNocheAnterior = false;
+	/** Exposicion automatica minima (EV100) de noche: sin ella la camara se aclara mucho y el asfalto
+	 *  iluminado por los focos sale blanco. De dia se deja la del mapa. */
+	UPROPERTY(EditAnywhere, Category = "Luz")
+	float ExposicionMinNoche = 4.0f;
+	TMap<TWeakObjectPtr<class APostProcessVolume>, float> ExposicionMinDia;
+	/** Cielo cubierto de lluvia: menos sol, luz gris y focos de la pista encendidos. */
+	bool bLluvia = false;
 	bool bLucesIniciadas = false;
 };

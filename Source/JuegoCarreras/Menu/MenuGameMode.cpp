@@ -4,6 +4,7 @@
 
 #include "Camera/CameraActor.h"
 #include "EngineUtils.h"
+#include "Kismet/GameplayStatics.h"
 
 AMenuGameMode::AMenuGameMode()
 {
@@ -18,6 +19,17 @@ void AMenuPlayerController::BeginPlay()
 	if (!IsLocalController())
 	{
 		return;
+	}
+	// Pruebas en el juego empaquetado: -Carrera=Circuito_Monza salta el menu y abre ese circuito
+	{
+		static bool bSaltado = false;
+		FString Mapa;
+		if (!bSaltado && FParse::Value(FCommandLine::Get(), TEXT("Carrera="), Mapa) && !Mapa.IsEmpty())
+		{
+			bSaltado = true;
+			UGameplayStatics::OpenLevel(this, FName(*Mapa));
+			return;
+		}
 	}
 
 	// Al volver al menu, la proxima carrera vuelve a usar la seleccion del menu

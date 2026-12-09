@@ -22,6 +22,9 @@ public:
 
 	void MostrarCoche(const FInfoCoche& Info);
 
+	/** Tine las luces del estudio (aro, tiras y luz de contorno) con el color del equipo. */
+	void SetColorTema(const FLinearColor& Color);
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Exhibidor")
 	float VelocidadGiro = 18.f;
 
@@ -51,5 +54,10 @@ private:
 	UPROPERTY() TObjectPtr<UMaterialInterface> MaterialLuz;
 	UPROPERTY() TObjectPtr<UMaterialInterface> MaterialBase;
 	float Tiempo = 0.f;
+	FLinearColor ColorTema = FLinearColor(0.f, 0.7f, 1.f);
+	FLinearColor ColorActual = FLinearColor(0.f, 0.7f, 1.f);
+	UPROPERTY() TObjectPtr<class UMaterialInstanceDynamic> MatTiras;
+	UPROPERTY() TObjectPtr<class UMaterialInstanceDynamic> MatBlanco;
+	void CrearEstudio();
 	UPROPERTY() TObjectPtr<class UMaterialInstanceDynamic> MatAnillo;
 };

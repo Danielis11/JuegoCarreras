@@ -9,7 +9,8 @@ class USpotLightComponent;
 class UMaterialInstanceDynamic;
 
 /**
- * Torres de iluminacion a lo largo del circuito (alternando lados, detras de muros y vallas).
+ * Mastiles altos de iluminacion a lo largo del circuito (alternando lados, en las orillas, detras de muros y vallas;
+ * nunca sobre el asfalto de ningun tramo ni en el carril de boxes).
  * Se construyen al empezar la partida siguiendo el trazado (ATrazadoPista) y las enciende ACicloDia
  * al anochecer. El GameMode crea una si el mapa no tiene ninguna.
  */
@@ -23,21 +24,21 @@ public:
 
 	/** Distancia entre torres (cm), alternando lado izquierdo y derecho. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Luces")
-	float Separacion = 5000.f;
+	float Separacion = 4200.f;
 
 	/** Distancia maxima desde el borde del asfalto a la torre (cm), si no hay un muro antes. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Luces")
 	float DistanciaBorde = 900.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Luces")
-	float AlturaTorre = 1700.f;
+	float AlturaTorre = 2400.f;
 
 	/** Intensidad de cada foco (candelas). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Luces")
-	float Intensidad = 9000.f;
+	float Intensidad = 70000.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Luces")
-	float Alcance = 6500.f;
+	float Alcance = 7500.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Luces")
 	FLinearColor ColorLuz = FLinearColor(1.f, 0.92f, 0.8f);

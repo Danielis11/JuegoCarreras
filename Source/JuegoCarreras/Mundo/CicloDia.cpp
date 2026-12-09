@@ -1,4 +1,5 @@
 #include "Mundo/CicloDia.h"
+#include "Core/Medidor.h"
 #include "Misc/CommandLine.h"
 #include "Core/CarreraGameInstance.h"
 #include "Pistas/CircuitoSpline.h"
@@ -8,6 +9,7 @@
 #include "Engine/DirectionalLight.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "Engine/PostProcessVolume.h"
 
 ACicloDia::ACicloDia()
 {
@@ -52,6 +54,7 @@ void ACicloDia::BeginPlay()
 	// (-HoraSalida=19 en la linea de comandos para pruebas)
 	FParse::Value(FCommandLine::Get(), TEXT("HoraSalida="), Hora);
 	bCicloActivo = true;
+	bLluvia = UCarreraGameInstance::HayLluvia(this);
 
 	AplicarHora();
 	ActualizarLuces(true);
@@ -59,6 +62,7 @@ void ACicloDia::BeginPlay()
 
 void ACicloDia::Tick(float DeltaSeconds)
 {
+	Medidor::FTramo TramoMedidor(Medidor::Ciclo);
 	Super::Tick(DeltaSeconds);
 
 	if (bCicloActivo)
@@ -96,9 +100,10 @@ void ACicloDia::AplicarHora()
 		Sol->SetActorRotation(FRotator(-Elevacion, OrientacionYaw, 0.f));
 		if (ULightComponent* Luz = Sol->GetLightComponent())
 		{
-			Luz->SetIntensity(IntensidadSol * FMath::Clamp(SenoSol * 4.f, 0.f, 1.f));
+			Luz->SetIntensity(IntensidadSol * FMath::Clamp(SenoSol * 4.f, 0.f, 1.f) * (bLluvia ? 0.22f : 1.f));
 			const FLinearColor Calido(1.f, 0.55f, 0.3f);
-			Luz->SetLightColor(FMath::Lerp(Calido, FLinearColor::White, FMath::Clamp(SenoSol * 2.f, 0.f, 1.f)));
+			const FLinearColor Color = FMath::Lerp(Calido, FLinearColor::White, FMath::Clamp(SenoSol * 2.f, 0.f, 1.f));
+			Luz->SetLightColor(bLluvia ? FMath::Lerp(Color, FLinearColor(0.7f, 0.78f, 0.9f), 0.7f) : Color);
 		}
 	}
 
@@ -115,7 +120,8 @@ void ACicloDia::AplicarHora()
 
 void ACicloDia::ActualizarLuces(bool bForzar)
 {
-	const bool bNoche = EsDeNoche();
+	// con lluvia los focos de la pista se encienden tambien de dia
+	const bool bNoche = EsDeNoche() || bLluvia;
 	if (!bForzar && bLucesIniciadas && bNoche == bNocheAnterior)
 	{
 		return;
@@ -130,5 +136,25 @@ void ACicloDia::ActualizarLuces(bool bForzar)
 	for (TActorIterator<ALucesPista> It(GetWorld()); It; ++It)
 	{
 		It->SetEncendidas(bNoche);
+	}
+	// de noche (no con lluvia de dia) la camara no se aclara por debajo de ExposicionMinNoche
+	const bool bOscuro = EsDeNoche();
+	for (TActorIterator<APostProcessVolume> It(GetWorld()); It; ++It)
+	{
+		APostProcessVolume* V = *It;
+		if (!V->bUnbound || !V->Settings.bOverride_AutoExposureMinBrightness)
+		{
+			continue;
+		}
+		const float* Dia = ExposicionMinDia.Find(V);
+		const float MinDia = Dia ? *Dia : V->Settings.AutoExposureMinBrightness;
+		if (!Dia)
+		{
+			ExposicionMinDia.Add(V, MinDia);
+		}
+		static const float MinNoche = [this] { float E = ExposicionMinNoche; FParse::Value(FCommandLine::Get(), TEXT("ExposicionNoche="), E); return E; }();
+		V->Settings.AutoExposureMinBrightness = bOscuro ? FMath::Max(MinDia, MinNoche) : MinDia;
+		V->Settings.bOverride_AutoExposureMaxBrightness = true;
+		V->Settings.AutoExposureMaxBrightness = bOscuro ? FMath::Max(MinNoche, 2.f) : 20.f;
 	}
 }

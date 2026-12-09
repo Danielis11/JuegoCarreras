@@ -77,10 +77,36 @@ void AZonaPits::BeginPlay()
 
 	if (UMaterialInterface* Base = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")))
 	{
-		UMaterialInstanceDynamic* M = UMaterialInstanceDynamic::Create(Base, this);
-		M->SetVectorParameterValue(TEXT("Color"), FLinearColor(1.f, 0.72f, 0.02f));
-		Pintura->SetMaterial(0, M);
+		MatPintura = UMaterialInstanceDynamic::Create(Base, this);
+		MatPintura->SetVectorParameterValue(TEXT("Color"), ColorPintura);
+		Pintura->SetMaterial(0, MatPintura);
 	}
+}
+
+void AZonaPits::SetLibre()
+{
+	bConDueno = true;
+	Dueno.Reset();
+	ColorPintura = FLinearColor(0.35f, 0.36f, 0.38f);
+	if (MatPintura) MatPintura->SetVectorParameterValue(TEXT("Color"), ColorPintura);
+	LetreroSuelo->SetText(FText::GetEmpty());
+}
+
+void AZonaPits::SetDueno(const ACarreraVehiculo* Coche, const FString& Etiqueta, const FLinearColor& Color)
+{
+	bConDueno = true;
+	Dueno = Coche;
+	// pintura del color del equipo (algo apagada para no deslumbrar) y el codigo en el suelo
+	ColorPintura = FMath::Lerp(Color, FLinearColor(0.2f, 0.2f, 0.22f), 0.25f);
+	if (MatPintura) MatPintura->SetVectorParameterValue(TEXT("Color"), ColorPintura);
+	LetreroSuelo->SetText(FText::FromString(Etiqueta));
+	LetreroSuelo->SetWorldSize(Etiqueta.Len() > 4 ? 230.f : 320.f);
+	LetreroSuelo->SetTextRenderColor(Color.GetLuminance() > 0.45f ? FColor(15, 15, 18) : FColor(240, 240, 240));
+}
+
+bool AZonaPits::EsMio(const AActor* Otro) const
+{
+	return !bConDueno || (Dueno.IsValid() && Otro == Dueno.Get());
 }
 
 void AZonaPits::PegarAlSuelo()
@@ -110,7 +136,8 @@ void AZonaPits::PegarAlSuelo()
 void AZonaPits::AlEntrar(UPrimitiveComponent* Componente, AActor* Otro, UPrimitiveComponent* OtroComp,
 	int32 IndiceCuerpo, bool bBarrido, const FHitResult& Hit)
 {
-	if (ACocheF1* F1 = Cast<ACocheF1>(Otro))
+	ACocheF1* F1 = Cast<ACocheF1>(Otro);
+	if (F1 && EsMio(Otro))
 	{
 		F1->SetEnZonaBoxes(true);
 	}
@@ -118,7 +145,8 @@ void AZonaPits::AlEntrar(UPrimitiveComponent* Componente, AActor* Otro, UPrimiti
 
 void AZonaPits::AlSalir(UPrimitiveComponent* Componente, AActor* Otro, UPrimitiveComponent* OtroComp, int32 IndiceCuerpo)
 {
-	if (ACocheF1* F1 = Cast<ACocheF1>(Otro))
+	ACocheF1* F1 = Cast<ACocheF1>(Otro);
+	if (F1 && EsMio(Otro))
 	{
 		F1->SetEnZonaBoxes(false);
 	}
