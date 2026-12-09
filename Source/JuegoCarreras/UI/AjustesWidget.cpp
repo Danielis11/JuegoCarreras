@@ -21,9 +21,9 @@ using namespace EstiloUI;
 
 namespace
 {
-	const TCHAR* NombresCategoria[4] = { TEXT("GRÁFICOS"), TEXT("SONIDO"), TEXT("CONTROLES"), TEXT("ACCESIBILIDAD") };
+	const TCHAR* NombresCategoriaAjustes[4] = { TEXT("GRÁFICOS"), TEXT("SONIDO"), TEXT("CONTROLES"), TEXT("ACCESIBILIDAD") };
 
-	UBorder* Bloque(UWidgetTree* Arbol, const FLinearColor& Color, float Radio, const FMargin& Relleno = FMargin(0.f))
+	UBorder* BloqueAjustes(UWidgetTree* Arbol, const FLinearColor& Color, float Radio, const FMargin& Relleno = FMargin(0.f))
 	{
 		UBorder* B = Arbol->ConstructWidget<UBorder>(UBorder::StaticClass());
 		B->SetBrush(FSlateRoundedBoxBrush(FLinearColor::White, Radio));
@@ -32,7 +32,7 @@ namespace
 		return B;
 	}
 
-	USizeBox* Medida(UWidgetTree* Arbol, UWidget* W, float Ancho, float Alto)
+	USizeBox* MedidaAjustes(UWidgetTree* Arbol, UWidget* W, float Ancho, float Alto)
 	{
 		USizeBox* S = Arbol->ConstructWidget<USizeBox>(USizeBox::StaticClass());
 		if (Ancho > 0.f) { S->SetWidthOverride(Ancho); }
@@ -41,7 +41,7 @@ namespace
 		return S;
 	}
 
-	UTextBlock* Etq(UWidgetTree* Arbol, const FString& T, int32 Tam, const FLinearColor& C = Blanco, bool bCifras = false)
+	UTextBlock* EtqAjustes(UWidgetTree* Arbol, const FString& T, int32 Tam, const FLinearColor& C = Blanco, bool bCifras = false)
 	{
 		UTextBlock* X = Texto(Arbol, FText::FromString(T), Tam, C);
 		if (bCifras) { X->SetFont(FuenteCifras(Tam)); }
@@ -49,23 +49,23 @@ namespace
 		return X;
 	}
 
-	/** Tecla dibujada: placa clara con el nombre en oscuro. */
-	UWidget* Tecla(UWidgetTree* Arbol, const FString& Nombre)
+	/** TeclaDibujada dibujada: placa clara con el nombre en oscuro. */
+	UWidget* TeclaDibujada(UWidgetTree* Arbol, const FString& Nombre)
 	{
-		UBorder* B = Bloque(Arbol, FLinearColor(0.88f, 0.9f, 0.94f, 0.95f), 4.f, FMargin(7.f, 2.f));
-		B->SetContent(Etq(Arbol, Nombre, 11, TextoOscuro));
+		UBorder* B = BloqueAjustes(Arbol, FLinearColor(0.88f, 0.9f, 0.94f, 0.95f), 4.f, FMargin(7.f, 2.f));
+		B->SetContent(EtqAjustes(Arbol, Nombre, 11, TextoOscuro));
 		return B;
 	}
 
 	/** Boton del mando: circulo de color con su letra. */
-	UWidget* BotonMando(UWidgetTree* Arbol, const FString& Nombre, const FLinearColor& Color)
+	UWidget* BotonMandoDibujado(UWidgetTree* Arbol, const FString& Nombre, const FLinearColor& Color)
 	{
-		UBorder* B = Bloque(Arbol, Color, 10.f, FMargin(7.f, 2.f));
-		B->SetContent(Etq(Arbol, Nombre, 11, Color.GetLuminance() > 0.45f ? TextoOscuro : Blanco));
+		UBorder* B = BloqueAjustes(Arbol, Color, 10.f, FMargin(7.f, 2.f));
+		B->SetContent(EtqAjustes(Arbol, Nombre, 11, Color.GetLuminance() > 0.45f ? TextoOscuro : Blanco));
 		return B;
 	}
 
-	FButtonStyle EstiloInvisible()
+	FButtonStyle EstiloInvisibleAjustes()
 	{
 		FButtonStyle S;
 		S.SetNormal(FSlateNoResource());
@@ -181,36 +181,36 @@ void UAjustesWidget::CrearOpciones()
 UWidget* UAjustesWidget::CrearFila(int32 Indice)
 {
 	FFilaVisual F;
-	F.Fondo = Bloque(WidgetTree, PlacaMenu, 4.f, FMargin(0.f, 0.f, 8.f, 0.f));
+	F.Fondo = BloqueAjustes(WidgetTree, PlacaMenu, 4.f, FMargin(0.f, 0.f, 8.f, 0.f));
 	F.Fondo->SetVisibility(ESlateVisibility::Visible);
 	UHorizontalBox* H = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 	F.Fondo->SetContent(H);
-	F.Marca = Bloque(WidgetTree, FLinearColor::Transparent, 1.f);
-	UHorizontalBoxSlot* SM = H->AddChildToHorizontalBox(Medida(WidgetTree, F.Marca, 5.f, 0.f));
+	F.Marca = BloqueAjustes(WidgetTree, FLinearColor::Transparent, 1.f);
+	UHorizontalBoxSlot* SM = H->AddChildToHorizontalBox(MedidaAjustes(WidgetTree, F.Marca, 5.f, 0.f));
 	SM->SetVerticalAlignment(VAlign_Fill);
-	F.Etiqueta = Etq(WidgetTree, Opciones[Indice].Etiqueta.ToString(), 15, GrisClaro);
-	UHorizontalBoxSlot* SE = H->AddChildToHorizontalBox(Medida(WidgetTree, F.Etiqueta, 260.f, 0.f));
+	F.Etiqueta = EtqAjustes(WidgetTree, Opciones[Indice].Etiqueta.ToString(), 15, GrisClaro);
+	UHorizontalBoxSlot* SE = H->AddChildToHorizontalBox(MedidaAjustes(WidgetTree, F.Etiqueta, 260.f, 0.f));
 	SE->SetVerticalAlignment(VAlign_Center);
 	SE->SetPadding(FMargin(16.f, 0.f, 0.f, 0.f));
 	auto Flecha = [this](const TCHAR* T)
 	{
 		UButton* B = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass());
-		B->SetStyle(EstiloInvisible());
-		B->AddChild(Etq(WidgetTree, T, 18, RojoCarrera, true));
+		B->SetStyle(EstiloInvisibleAjustes());
+		B->AddChild(EtqAjustes(WidgetTree, T, 18, RojoCarrera, true));
 		return B;
 	};
 	F.Menos = Flecha(TEXT("‹"));
 	F.Menos->OnClicked.AddDynamic(this, &UAjustesWidget::AlClicMenos);
-	H->AddChildToHorizontalBox(Medida(WidgetTree, F.Menos, 28.f, 0.f))->SetVerticalAlignment(VAlign_Center);
+	H->AddChildToHorizontalBox(MedidaAjustes(WidgetTree, F.Menos, 28.f, 0.f))->SetVerticalAlignment(VAlign_Center);
 	UVerticalBox* Centro = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
-	F.Valor = Etq(WidgetTree, TEXT(""), 16, Blanco, true);
+	F.Valor = EtqAjustes(WidgetTree, TEXT(""), 16, Blanco, true);
 	F.Valor->SetJustification(ETextJustify::Center);
 	Centro->AddChildToVerticalBox(F.Valor)->SetHorizontalAlignment(HAlign_Center);
 	UHorizontalBox* Seg = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 	for (int32 k = 0; k < 10; ++k)
 	{
-		UBorder* S = Bloque(WidgetTree, FLinearColor(1.f, 1.f, 1.f, 0.1f), 1.f);
-		UHorizontalBoxSlot* SS = Seg->AddChildToHorizontalBox(Medida(WidgetTree, S, 0.f, 4.f));
+		UBorder* S = BloqueAjustes(WidgetTree, FLinearColor(1.f, 1.f, 1.f, 0.1f), 1.f);
+		UHorizontalBoxSlot* SS = Seg->AddChildToHorizontalBox(MedidaAjustes(WidgetTree, S, 0.f, 4.f));
 		SS->SetSize(ESlateSizeRule::Fill);
 		SS->SetPadding(FMargin(k ? 2.f : 0.f, 0.f, 0.f, 0.f));
 		F.Segmentos.Add(S);
@@ -222,10 +222,10 @@ UWidget* UAjustesWidget::CrearFila(int32 Indice)
 	SC->SetVerticalAlignment(VAlign_Center);
 	F.Mas = Flecha(TEXT("›"));
 	F.Mas->OnClicked.AddDynamic(this, &UAjustesWidget::AlClicMas);
-	H->AddChildToHorizontalBox(Medida(WidgetTree, F.Mas, 28.f, 0.f))->SetVerticalAlignment(VAlign_Center);
+	H->AddChildToHorizontalBox(MedidaAjustes(WidgetTree, F.Mas, 28.f, 0.f))->SetVerticalAlignment(VAlign_Center);
 	Retenidos.Add(F.Fondo);
 	Filas.Add(F);
-	return Medida(WidgetTree, F.Fondo, 0.f, 44.f);
+	return MedidaAjustes(WidgetTree, F.Fondo, 0.f, 44.f);
 }
 
 void UAjustesWidget::NativeOnInitialized()
@@ -237,12 +237,12 @@ void UAjustesWidget::NativeOnInitialized()
 	UCanvasPanel* Lienzo = WidgetTree->ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass());
 	WidgetTree->RootWidget = Lienzo;
 	// velo oscuro por todo
-	UBorder* Velo = Bloque(WidgetTree, FLinearColor(0.f, 0.f, 0.005f, 0.72f), 0.f);
+	UBorder* Velo = BloqueAjustes(WidgetTree, FLinearColor(0.f, 0.f, 0.005f, 0.72f), 0.f);
 	UCanvasPanelSlot* SV = Lienzo->AddChildToCanvas(Velo);
 	SV->SetAnchors(FAnchors(0.f, 0.f, 1.f, 1.f));
 	SV->SetOffsets(FMargin(0.f));
 
-	UBorder* Marco = Bloque(WidgetTree, FondoNegro, 6.f, FMargin(0.f));
+	UBorder* Marco = BloqueAjustes(WidgetTree, FondoNegro, 6.f, FMargin(0.f));
 	Marco->SetBrush(FSlateRoundedBoxBrush(FLinearColor::White, 6.f, FLinearColor(1.f, 1.f, 1.f, 0.08f), 1.f));
 	Marco->SetBrushColor(FondoNegro);
 	UVerticalBox* Todo = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
@@ -252,13 +252,13 @@ void UAjustesWidget::NativeOnInitialized()
 	// cabecera: franja roja inclinada + titulo
 	{
 		UHorizontalBox* Cab = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-		UBorder* Franja = Bloque(WidgetTree, RojoCarrera, 2.f);
+		UBorder* Franja = BloqueAjustes(WidgetTree, RojoCarrera, 2.f);
 		Franja->SetRenderTransform(FWidgetTransform(FVector2D::ZeroVector, FVector2D(1.f, 1.f), FVector2D(-0.3f, 0.f), 0.f));
-		UHorizontalBoxSlot* SF = Cab->AddChildToHorizontalBox(Medida(WidgetTree, Franja, 14.f, 40.f));
+		UHorizontalBoxSlot* SF = Cab->AddChildToHorizontalBox(MedidaAjustes(WidgetTree, Franja, 14.f, 40.f));
 		SF->SetPadding(FMargin(0.f, 0.f, 16.f, 0.f));
 		UVerticalBox* Tit = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
-		Tit->AddChildToVerticalBox(Etq(WidgetTree, TEXT("GRAN PREMIO"), 12, RojoCarrera));
-		Tit->AddChildToVerticalBox(Etq(WidgetTree, TEXT("AJUSTES"), 34, Blanco, true));
+		Tit->AddChildToVerticalBox(EtqAjustes(WidgetTree, TEXT("GRAN PREMIO"), 12, RojoCarrera));
+		Tit->AddChildToVerticalBox(EtqAjustes(WidgetTree, TEXT("AJUSTES"), 34, Blanco, true));
 		Cab->AddChildToHorizontalBox(Tit)->SetVerticalAlignment(VAlign_Center);
 		UVerticalBoxSlot* SC = Todo->AddChildToVerticalBox(Cab);
 		SC->SetPadding(FMargin(30.f, 22.f, 30.f, 16.f));
@@ -274,17 +274,17 @@ void UAjustesWidget::NativeOnInitialized()
 		for (int32 c = 0; c < 4; ++c)
 		{
 			UButton* B = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass());
-			B->SetStyle(EstiloInvisible());
-			UBorder* F = Bloque(WidgetTree, PlacaMenu, 4.f, FMargin(14.f, 0.f));
+			B->SetStyle(EstiloInvisibleAjustes());
+			UBorder* F = BloqueAjustes(WidgetTree, PlacaMenu, 4.f, FMargin(14.f, 0.f));
 			UHorizontalBox* H = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-			H->AddChildToHorizontalBox(Etq(WidgetTree, FString::Printf(TEXT("0%d"), c + 1), 13, RojoCarrera, true))->SetVerticalAlignment(VAlign_Center);
-			UTextBlock* T = Etq(WidgetTree, NombresCategoria[c], 16, GrisClaro, true);
+			H->AddChildToHorizontalBox(EtqAjustes(WidgetTree, FString::Printf(TEXT("0%d"), c + 1), 13, RojoCarrera, true))->SetVerticalAlignment(VAlign_Center);
+			UTextBlock* T = EtqAjustes(WidgetTree, NombresCategoriaAjustes[c], 16, GrisClaro, true);
 			UHorizontalBoxSlot* ST = H->AddChildToHorizontalBox(T);
 			ST->SetPadding(FMargin(12.f, 0.f, 0.f, 0.f));
 			ST->SetVerticalAlignment(VAlign_Center);
 			F->SetContent(H);
 			F->SetVerticalAlignment(VAlign_Center);
-			B->AddChild(Medida(WidgetTree, F, 220.f, 48.f));
+			B->AddChild(MedidaAjustes(WidgetTree, F, 220.f, 48.f));
 			B->OnClicked.AddDynamic(this, &UAjustesWidget::AlClicCategoria);
 			UVerticalBoxSlot* S = Cats->AddChildToVerticalBox(B);
 			S->SetPadding(FMargin(0.f, 0.f, 0.f, 6.f));
@@ -303,21 +303,21 @@ void UAjustesWidget::NativeOnInitialized()
 			UVerticalBoxSlot* S = Lista->AddChildToVerticalBox(CrearFila(i));
 			S->SetPadding(FMargin(0.f, 0.f, 0.f, 4.f));
 		}
-		UHorizontalBoxSlot* S = Cuerpo->AddChildToHorizontalBox(Medida(WidgetTree, Lista, 560.f, 0.f));
+		UHorizontalBoxSlot* S = Cuerpo->AddChildToHorizontalBox(MedidaAjustes(WidgetTree, Lista, 560.f, 0.f));
 		S->SetPadding(FMargin(0.f, 0.f, 20.f, 0.f));
 	}
 	// columna 3: explicacion de la opcion y, en controles, la tabla de teclas
 	{
-		UBorder* Info = Bloque(WidgetTree, PlacaMenu, 4.f, FMargin(20.f, 16.f));
+		UBorder* Info = BloqueAjustes(WidgetTree, PlacaMenu, 4.f, FMargin(20.f, 16.f));
 		UVerticalBox* V = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 		Info->SetContent(V);
-		TxtTituloInfo = Etq(WidgetTree, TEXT(""), 18, Blanco, true);
+		TxtTituloInfo = EtqAjustes(WidgetTree, TEXT(""), 18, Blanco, true);
 		V->AddChildToVerticalBox(TxtTituloInfo);
-		UBorder* Raya = Bloque(WidgetTree, RojoCarrera, 1.f);
-		UVerticalBoxSlot* SR = V->AddChildToVerticalBox(Medida(WidgetTree, Raya, 40.f, 3.f));
+		UBorder* Raya = BloqueAjustes(WidgetTree, RojoCarrera, 1.f);
+		UVerticalBoxSlot* SR = V->AddChildToVerticalBox(MedidaAjustes(WidgetTree, Raya, 40.f, 3.f));
 		SR->SetPadding(FMargin(0.f, 6.f, 0.f, 10.f));
 		SR->SetHorizontalAlignment(HAlign_Left);
-		TxtInfo = Etq(WidgetTree, TEXT(""), 14, GrisClaro);
+		TxtInfo = EtqAjustes(WidgetTree, TEXT(""), 14, GrisClaro);
 		TxtInfo->SetAutoWrapText(true);
 		V->AddChildToVerticalBox(TxtInfo);
 
@@ -325,9 +325,9 @@ void UAjustesWidget::NativeOnInitialized()
 		UVerticalBox* Tabla = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 		{
 			UHorizontalBox* Cab = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-			Cab->AddChildToHorizontalBox(Medida(WidgetTree, Etq(WidgetTree, TEXT("ACCIÓN"), 11, RojoCarrera), 132.f, 0.f));
-			Cab->AddChildToHorizontalBox(Medida(WidgetTree, Etq(WidgetTree, TEXT("TECLADO"), 11, RojoCarrera), 124.f, 0.f));
-			Cab->AddChildToHorizontalBox(Etq(WidgetTree, TEXT("MANDO"), 11, RojoCarrera));
+			Cab->AddChildToHorizontalBox(MedidaAjustes(WidgetTree, EtqAjustes(WidgetTree, TEXT("ACCIÓN"), 11, RojoCarrera), 132.f, 0.f));
+			Cab->AddChildToHorizontalBox(MedidaAjustes(WidgetTree, EtqAjustes(WidgetTree, TEXT("TECLADO"), 11, RojoCarrera), 124.f, 0.f));
+			Cab->AddChildToHorizontalBox(EtqAjustes(WidgetTree, TEXT("MANDO"), 11, RojoCarrera));
 			UVerticalBoxSlot* S = Tabla->AddChildToVerticalBox(Cab);
 			S->SetPadding(FMargin(0.f, 14.f, 0.f, 6.f));
 			const FLinearColor A(0.35f, 0.8f, 0.3f), B(0.9f, 0.25f, 0.2f), X(0.25f, 0.5f, 1.f), Y(1.f, 0.8f, 0.15f), G(0.75f, 0.78f, 0.84f);
@@ -351,21 +351,21 @@ void UAjustesWidget::NativeOnInitialized()
 			for (const FFilaC& F : Lista)
 			{
 				UHorizontalBox* H = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-				H->AddChildToHorizontalBox(Medida(WidgetTree, Etq(WidgetTree, F.Accion, 12, GrisClaro), 132.f, 0.f))->SetVerticalAlignment(VAlign_Center);
+				H->AddChildToHorizontalBox(MedidaAjustes(WidgetTree, EtqAjustes(WidgetTree, F.Accion, 12, GrisClaro), 132.f, 0.f))->SetVerticalAlignment(VAlign_Center);
 				UHorizontalBox* Ts = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 				for (const FString& T : F.Teclas)
 				{
-					Ts->AddChildToHorizontalBox(Tecla(WidgetTree, T))->SetPadding(FMargin(0.f, 0.f, 3.f, 0.f));
+					Ts->AddChildToHorizontalBox(TeclaDibujada(WidgetTree, T))->SetPadding(FMargin(0.f, 0.f, 3.f, 0.f));
 				}
-				H->AddChildToHorizontalBox(Medida(WidgetTree, Ts, 124.f, 0.f))->SetVerticalAlignment(VAlign_Center);
-				H->AddChildToHorizontalBox(BotonMando(WidgetTree, F.Mando, F.Color))->SetVerticalAlignment(VAlign_Center);
+				H->AddChildToHorizontalBox(MedidaAjustes(WidgetTree, Ts, 124.f, 0.f))->SetVerticalAlignment(VAlign_Center);
+				H->AddChildToHorizontalBox(BotonMandoDibujado(WidgetTree, F.Mando, F.Color))->SetVerticalAlignment(VAlign_Center);
 				UVerticalBoxSlot* S2 = Tabla->AddChildToVerticalBox(H);
 				S2->SetPadding(FMargin(0.f, 0.f, 0.f, 5.f));
 			}
 		}
 		V->AddChildToVerticalBox(Tabla);
 		TablaControles = Tabla;
-		UHorizontalBoxSlot* S = Cuerpo->AddChildToHorizontalBox(Medida(WidgetTree, Info, 390.f, 0.f));
+		UHorizontalBoxSlot* S = Cuerpo->AddChildToHorizontalBox(MedidaAjustes(WidgetTree, Info, 390.f, 0.f));
 		S->SetVerticalAlignment(VAlign_Fill);
 	}
 
@@ -376,11 +376,11 @@ void UAjustesWidget::NativeOnInitialized()
 		{
 			for (const FString& T : Ts)
 			{
-				UHorizontalBoxSlot* ST = Pie->AddChildToHorizontalBox(Tecla(WidgetTree, T));
+				UHorizontalBoxSlot* ST = Pie->AddChildToHorizontalBox(TeclaDibujada(WidgetTree, T));
 				ST->SetPadding(FMargin(0.f, 0.f, 3.f, 0.f));
 				ST->SetVerticalAlignment(VAlign_Center);
 			}
-			UHorizontalBoxSlot* S = Pie->AddChildToHorizontalBox(Etq(WidgetTree, Que, 12, GrisClaro));
+			UHorizontalBoxSlot* S = Pie->AddChildToHorizontalBox(EtqAjustes(WidgetTree, Que, 12, GrisClaro));
 			S->SetPadding(FMargin(4.f, 0.f, 22.f, 0.f));
 			S->SetVerticalAlignment(VAlign_Center);
 		};
@@ -392,7 +392,7 @@ void UAjustesWidget::NativeOnInitialized()
 		SE->SetSize(ESlateSizeRule::Fill);
 		UButton* BVolver = BotonParrilla(WidgetTree, FText::FromString(TEXT("VOLVER")), 16, true);
 		BVolver->OnClicked.AddDynamic(this, &UAjustesWidget::AlClicVolver);
-		Pie->AddChildToHorizontalBox(Medida(WidgetTree, BVolver, 160.f, 40.f))->SetVerticalAlignment(VAlign_Center);
+		Pie->AddChildToHorizontalBox(MedidaAjustes(WidgetTree, BVolver, 160.f, 40.f))->SetVerticalAlignment(VAlign_Center);
 		UVerticalBoxSlot* SP = Todo->AddChildToVerticalBox(Pie);
 		SP->SetPadding(FMargin(30.f, 18.f, 30.f, 22.f));
 	}

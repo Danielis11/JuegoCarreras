@@ -190,6 +190,9 @@ protected:
 	void AplicarAerodinamica();
 	void AplicarAgarre();
 	void CrearLuces();
+	/** DRS: aleta superior del aleron trasero (malla <coche>_Aleta) que gira al abrir el DRS. */
+	void CrearAleta();
+	void ActualizarAleta(float Dt);
 	void ActualizarLuces(float DeltaSeconds);
 	/** Sonido de motor: tres bucles de grabaciones reales (bajo, medio, alto) mezclados y afinados con las rpm. */
 	void ActualizarSonido(float DeltaSeconds);
@@ -305,6 +308,12 @@ private:
 	float CargaDRS = 1.45f;
 
 	bool bDRSAbierto = false;
+	UPROPERTY() TObjectPtr<class UStaticMesh> MallaAleta;
+	UPROPERTY() TObjectPtr<class USceneComponent> BisagraAleta;
+	/** 0 = cerrada, 1 = abierta (animada). */
+	float AperturaAleta = 0.f;
+	/** Grados que gira la aleta abierta. */
+	float AnguloAleta = 28.f;
 	ENeumaticoF1 Neumatico = ENeumaticoF1::Medio;
 	ENeumaticoF1 NeumaticoBoxes = ENeumaticoF1::Duro;
 	float Desgaste = 0.f;

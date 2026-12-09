@@ -18,7 +18,7 @@ namespace
 			A->SaveSettings();
 		}
 	}
-	const TCHAR* Seccion = TEXT("/Script/JuegoCarreras.Graficos");
+	const TCHAR* SeccionGraficos = TEXT("/Script/JuegoCarreras.Graficos");
 }
 
 namespace AjustesGraficos
@@ -142,13 +142,13 @@ namespace AjustesGraficos
 	bool GetMostrarFPS()
 	{
 		bool b = false;
-		GConfig->GetBool(Seccion, TEXT("MostrarFPS"), b, GGameUserSettingsIni);
+		GConfig->GetBool(SeccionGraficos, TEXT("MostrarFPS"), b, GGameUserSettingsIni);
 		return b;
 	}
 
 	void SetMostrarFPS(bool b)
 	{
-		GConfig->SetBool(Seccion, TEXT("MostrarFPS"), b, GGameUserSettingsIni);
+		GConfig->SetBool(SeccionGraficos, TEXT("MostrarFPS"), b, GGameUserSettingsIni);
 		GConfig->Flush(false, GGameUserSettingsIni);
 	}
 

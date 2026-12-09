@@ -1,4 +1,5 @@
 #include "Carrera/CarreraGameMode.h"
+#include "PhysicsEngine/PhysicsSettings.h"
 #include "Core/AjustesJuego.h"
 #include "Core/Medidor.h"
 #include "Misc/FileHelper.h"
@@ -857,6 +858,20 @@ void ACarreraGameMode::Tick(float DeltaSeconds)
 		}
 	}
 
+	// Pruebas: -ComandoEn=30 -Comando=stat+dumpframe+-ms=0.3 ejecuta un comando de consola a los 30 s (+ = espacio)
+	{
+		static float ComandoEn = [] { float T = -1.f; FParse::Value(FCommandLine::Get(), TEXT("ComandoEn="), T); return T; }();
+		if (ComandoEn > 0.f && GetWorld()->GetRealTimeSeconds() >= ComandoEn)
+		{
+			ComandoEn = -1.f;
+			FString Cmd;
+			if (FParse::Value(FCommandLine::Get(), TEXT("Comando="), Cmd) && GEngine)
+			{
+				Cmd.ReplaceInline(TEXT("+"), TEXT(" "));
+				GEngine->Exec(GetWorld(), *Cmd);
+			}
+		}
+	}
 	// Pruebas: -PausaEn=8 abre el menu de pausa a los 8 s (el GameMode sigue contando para las capturas)
 	{
 		static float PausaEn = [] { float T = -1.f; FParse::Value(FCommandLine::Get(), TEXT("PausaEn="), T); return T; }();
@@ -945,6 +960,15 @@ void ACarreraGameMode::DarSalida()
 
 void ACarreraGameMode::BeginPlay()
 {
+	{
+		// pruebas de rendimiento: -Subpaso=0.0166 cambia el paso maximo de la fisica
+		float Subpaso = 0.f;
+		if (FParse::Value(FCommandLine::Get(), TEXT("Subpaso="), Subpaso) && Subpaso > 0.f)
+		{
+			UPhysicsSettings::Get()->MaxSubstepDeltaTime = Subpaso;
+			UE_LOG(LogTemp, Display, TEXT("Subpaso de fisica: %.4f"), Subpaso);
+		}
+	}
 	Super::BeginPlay();
 
 	if (const UCarreraGameInstance* GI = Cast<UCarreraGameInstance>(GetGameInstance()))

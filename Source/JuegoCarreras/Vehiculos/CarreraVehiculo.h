@@ -406,6 +406,7 @@ private:
 	float EntradaFreno = 0.f;
 	float AyudaFreno = 0.f;
 	int32 IndiceAyuda = -1;
+	int32 IndiceSuelo = -1;
 	void ActualizarAyudaFrenada();
 	float CampoVisionBase = 0.f;
 	FVector CabezaSuavizada = FVector::ZeroVector;

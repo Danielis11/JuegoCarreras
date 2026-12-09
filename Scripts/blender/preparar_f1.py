@@ -199,6 +199,95 @@ for o in bpy.context.scene.objects:
         o.data.transform(M)
 
 
+# ---- aleta del DRS: el elemento superior (el mas alto) del aleron trasero se exporta aparte
+#      (<salida>_Aleta.fbx, en coordenadas del coche) para poder girarlo en el juego al abrir el DRS
+import bmesh
+
+
+def componentes(o):
+    """Piezas conexas de una malla: lista de (indices de cara, caja)."""
+    bm = bmesh.new()
+    bm.from_mesh(o.data)
+    bm.verts.ensure_lookup_table()
+    padre = list(range(len(bm.verts)))
+
+    def raiz(i):
+        while padre[i] != i:
+            padre[i] = padre[padre[i]]
+            i = padre[i]
+        return i
+    for e in bm.edges:
+        a, b = raiz(e.verts[0].index), raiz(e.verts[1].index)
+        if a != b:
+            padre[a] = b
+    piezas = {}
+    for f in bm.faces:
+        r = raiz(f.verts[0].index)
+        d = piezas.setdefault(r, [[], Vector((1e9,) * 3), Vector((-1e9,) * 3)])
+        d[0].append(f.index)
+        for v in f.verts:
+            d[1] = Vector(map(min, d[1], v.co))
+            d[2] = Vector(map(max, d[2], v.co))
+    bm.free()
+    return list(piezas.values())
+
+
+def separar_aleta():
+    xmin = min(v.co.x for o in cuerpo for v in o.data.vertices)
+    piezas = []   # (objeto, caras, lo, hi)
+    for o in cuerpo:
+        for caras, a, b in componentes(o):
+            if b.x < xmin + 0.6:
+                piezas.append((o, caras, a, b))
+    anchas = [p for p in piezas if p[3].y - p[2].y > 0.5 and p[3].x - p[2].x < 0.45 and p[3].z - p[2].z < 0.3]
+    if not anchas:
+        print("ALETA: sin elementos anchos en el aleron trasero")
+        return None
+    ztop = max(p[3].z for p in anchas)
+    aleta = [p for p in anchas if p[3].z > ztop - 0.012]
+    lo = Vector(map(min, *[p[2] for p in aleta])) if len(aleta) > 1 else aleta[0][2].copy()
+    hi = Vector(map(max, *[p[3] for p in aleta])) if len(aleta) > 1 else aleta[0][3].copy()
+    if hi.x - lo.x < 0.03 or hi.z - lo.z < 0.03:
+        print("ALETA: el elemento superior es una varilla (%.3f x %.3f m), no una aleta: sin DRS movil" % (hi.x - lo.x, hi.z - lo.z))
+        return None
+    if hi.x - lo.x > 0.3 or hi.z - lo.z > 0.16:
+        print("ALETA: el elemento superior no esta separado del resto (%.2f x %.2f m): sin DRS movil" % (hi.x - lo.x, hi.z - lo.z))
+        return None
+    # tornilleria y detalles pequenos que estan dentro de la aleta
+    for p in piezas:
+        if p in aleta:
+            continue
+        if all(lo[k] - 0.008 <= p[2][k] and p[3][k] <= hi[k] + 0.008 for k in range(3)) and (p[3] - p[2]).length < 0.12:
+            aleta.append(p)
+    # separar las caras elegidas de cada objeto
+    resultado = []
+    por_obj = {}
+    for o, caras, a, b in aleta:
+        por_obj.setdefault(o, []).extend(caras)
+    for o, caras in por_obj.items():
+        sel = set(caras)
+        bpy.ops.object.select_all(action='DESELECT')
+        o.select_set(True)
+        bpy.context.view_layer.objects.active = o
+        bpy.ops.object.mode_set(mode='EDIT')
+        bpy.ops.mesh.select_mode(type='FACE')
+        bpy.ops.mesh.select_all(action='DESELECT')
+        bm = bmesh.from_edit_mesh(o.data)
+        bm.faces.ensure_lookup_table()
+        for i in sel:
+            bm.faces[i].select_set(True)
+        bm.select_flush_mode()
+        bmesh.update_edit_mesh(o.data)
+        bpy.ops.mesh.separate(type='SELECTED')
+        bpy.ops.object.mode_set(mode='OBJECT')
+        resultado += [x for x in bpy.context.selected_objects if x != o]
+    print("ALETA piezas %d, caja x %.3f..%.3f y %.3f..%.3f z %.3f..%.3f" % (len(aleta), lo.x, hi.x, lo.y, hi.y, lo.z, hi.z))
+    return resultado, lo, hi
+
+
+aleta = separar_aleta()
+
+
 def nombre(q):
     p = M @ ruedas[q]["c"]
     # tras la rotacion el frente es +X y el lado izquierdo del coche es +Y en Blender
@@ -229,6 +318,18 @@ for q, objs in asign.items():
     objs_finales[n] = unir(objs, "Malla_" + n)
 lo2, hi2 = caja(list(objs_finales.values()))
 info["caja_cm"] = [[lo2.x * 100, -hi2.y * 100, lo2.z * 100], [hi2.x * 100, -lo2.y * 100, hi2.z * 100]]
+
+if aleta:
+    objs_aleta, alo, ahi = aleta
+    bpy.ops.object.select_all(action='DESELECT')
+    ob_aleta = unir(objs_aleta, "Aleta")
+    ob_aleta.select_set(True)
+    bpy.ops.export_scene.fbx(filepath=SALIDA.replace(".fbx", "_Aleta.fbx"), use_selection=True, object_types={'MESH'},
+                             mesh_smooth_type='FACE', path_mode='COPY', embed_textures=False, apply_unit_scale=True,
+                             apply_scale_options='FBX_SCALE_NONE')
+    # en Unreal: X igual, Y cambiado de signo, cm
+    info["aleta_cm"] = [[alo.x * 100, -ahi.y * 100, alo.z * 100], [ahi.x * 100, -alo.y * 100, ahi.z * 100]]
+    bpy.data.objects.remove(ob_aleta)
 
 # ---- armadura (el objeto se llama "Armature" para que Unreal no lo convierta en un hueso extra)
 bpy.ops.object.select_all(action='DESELECT')

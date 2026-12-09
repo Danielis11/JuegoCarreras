@@ -205,10 +205,33 @@ void ACarreraVehiculo::Tick(float DeltaSeconds)
 		ActualizarMarchaAtras();
 	}
 
-	// Red de seguridad: si el coche se sale del mapa y cae, vuelve al ultimo checkpoint
-	if (bTieneCheckpoint && GetActorLocation().Z < UltimoCheckpoint.GetLocation().Z - 3000.f)
+	// Red de seguridad: si el coche se sale del mapa y cae, vuelve al ultimo checkpoint.
+	// La altura de referencia es la de la pista en ese punto (el trazado), no la del checkpoint: en circuitos con
+	// mucho desnivel (Spa baja ~100 m de Les Combes a Stavelot) el coche quedaba 30 m por debajo del ultimo
+	// checkpoint sin haberse salido y volvia atras una y otra vez.
+	if (bTieneCheckpoint)
 	{
-		VolverAlCheckpoint();
+		const FVector Pos = GetActorLocation();
+		float SueloZ = UltimoCheckpoint.GetLocation().Z;
+		float Margen = 3000.f;
+		if (const ACarreraGameMode* GMs = GetWorld()->GetAuthGameMode<ACarreraGameMode>())
+		{
+			const TArray<FVector>& T = GMs->GetTrazado();
+			if (T.Num() > 10)
+			{
+				IndiceSuelo = GMs->PuntoTrazadoCercano(Pos, IndiceSuelo);
+				if (FVector::DistSquared2D(T[IndiceSuelo], Pos) < FMath::Square(6000.f))
+				{
+					SueloZ = T[IndiceSuelo].Z;
+					Margen = 2000.f;
+				}
+			}
+		}
+		if (Pos.Z < SueloZ - Margen)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("Caida: %s z=%.0f suelo=%.0f checkpoint=%.0f"), *GetName(), Pos.Z, SueloZ, UltimoCheckpoint.GetLocation().Z);
+			VolverAlCheckpoint();
+		}
 	}
 
 	// Faros: se encienden de noche (lo revisa una vez por segundo)

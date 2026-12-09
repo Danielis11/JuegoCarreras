@@ -91,6 +91,14 @@ void ACocheF1::ConfigurarF1(const TCHAR* Malla, float RadioRuedaCm, const FVecto
 	C.FrenoMaximo = 3800.f;
 	C.RadioRueda = RadioRuedaCm;
 	Configurar(C);
+	// DRS: si el coche tiene la aleta del aleron trasero separada (Scripts/importar_aleta_f1.py), se carga
+	{
+		FString Paquete, Objeto;
+		if (FString(Malla).Split(TEXT("."), &Paquete, &Objeto))
+		{
+			MallaAleta = LoadObject<UStaticMesh>(nullptr, *(Paquete + TEXT("_Aleta.") + Objeto + TEXT("_Aleta")), nullptr, LOAD_NoWarn | LOAD_Quiet);
+		}
+	}
 
 	UChaosWheeledVehicleMovementComponent* Mov = CastChecked<UChaosWheeledVehicleMovementComponent>(GetVehicleMovement());
 	for (int32 i = 0; i < Mov->WheelSetups.Num(); ++i)
@@ -455,7 +463,50 @@ void ACocheF1::BeginPlay()
 	AplicarAerodinamica();
 	AplicarAgarre();
 	CrearLuces();
+	CrearAleta();
 	OnActorHit.AddDynamic(this, &ACocheF1::AlChocarF1);
+}
+
+void ACocheF1::CrearAleta()
+{
+	if (!MallaAleta || BisagraAleta)
+	{
+		return;
+	}
+	// La aleta viene en coordenadas del coche. Como en un F1 de verdad, gira sobre su borde de salida
+	// (atras y arriba): al abrir, el borde de ataque sube, la aleta queda casi plana y se abre la ranura.
+	const FBox Caja = MallaAleta->GetBoundingBox();
+	const FVector Eje(Caja.Min.X, 0.f, Caja.Max.Z);
+	BisagraAleta = NewObject<USceneComponent>(this, TEXT("BisagraAleta"));
+	BisagraAleta->SetupAttachment(GetMesh());
+	BisagraAleta->SetRelativeLocation(Eje);
+	BisagraAleta->RegisterComponent();
+	UStaticMeshComponent* Aleta = NewObject<UStaticMeshComponent>(this, TEXT("AletaDRS"));
+	Aleta->SetStaticMesh(MallaAleta);
+	Aleta->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Aleta->SetGenerateOverlapEvents(false);
+	Aleta->SetupAttachment(BisagraAleta);
+	Aleta->SetRelativeLocation(-Eje);
+	Aleta->RegisterComponent();
+}
+
+void ACocheF1::ActualizarAleta(float Dt)
+{
+	if (!BisagraAleta)
+	{
+		return;
+	}
+	// Pruebas: -AletaAbierta deja la aleta abierta (solo la imagen, no la aerodinamica)
+	static const bool bForzar = FParse::Param(FCommandLine::Get(), TEXT("AletaAbierta"));
+	const float Objetivo = (bDRSAbierto || bForzar) ? 1.f : 0.f;
+	if (AperturaAleta == Objetivo)
+	{
+		return;
+	}
+	// el actuador hidraulico la abre en ~0,25 s y la cierra algo mas rapido (al frenar)
+	AperturaAleta = FMath::FInterpConstantTo(AperturaAleta, Objetivo, Dt, Objetivo > AperturaAleta ? 4.f : 6.f);
+	const float Suave = FMath::InterpEaseInOut(0.f, 1.f, AperturaAleta, 2.f);
+	BisagraAleta->SetRelativeRotation(FRotator(AnguloAleta * Suave, 0.f, 0.f));
 }
 
 void ACocheF1::CrearLuces()
@@ -871,6 +922,7 @@ void ACocheF1::Tick(float DeltaSeconds)
 {
 	Medidor::FTramo TramoMedidor(Medidor::CochesF1);
 	Super::Tick(DeltaSeconds);
+	ActualizarAleta(DeltaSeconds);
 	// Pruebas: -MedirRuedas escribe por fotograma la altura de cada rueda respecto al coche, la suspension y el giro
 	static const bool bMedirRuedas = FParse::Param(FCommandLine::Get(), TEXT("MedirRuedas"));
 	if (bMedirRuedas && !bEsBot)

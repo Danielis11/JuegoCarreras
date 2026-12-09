@@ -27,7 +27,7 @@ namespace
 	// Paleta del menu: fondo casi negro, acento cian de neon (como el velocimetro) y naranja para la accion principal
 	const FLinearColor CianOscuro(0.f, 0.36f, 0.52f, 0.94f);
 	const FLinearColor FondoFila(0.035f, 0.04f, 0.055f, 0.78f);
-	const FLinearColor Tecla(0.86f, 0.89f, 0.93f);
+	const FLinearColor ColorTecla(0.86f, 0.89f, 0.93f);
 	constexpr float Inclinacion = -12.f;   // grados de inclinacion de los paneles (aspecto de velocidad)
 
 	void Inclinar(UWidget* W, float Grados = Inclinacion)
@@ -84,7 +84,7 @@ namespace
 	/** Tecla dibujada como un "keycap" claro con letra oscura. */
 	UWidget* TeclaCap(UWidgetTree* Arbol, const TCHAR* Letra, int32 Tam = 13)
 	{
-		UBorder* B = Caja(Arbol, Tecla, 4.f, FMargin(7.f, 1.f));
+		UBorder* B = Caja(Arbol, ColorTecla, 4.f, FMargin(7.f, 1.f));
 		UTextBlock* T = Texto(Arbol, FText::FromString(Letra), Tam, FLinearColor(0.04f, 0.05f, 0.07f));
 		T->SetShadowColorAndOpacity(FLinearColor::Transparent);
 		B->SetContent(T);

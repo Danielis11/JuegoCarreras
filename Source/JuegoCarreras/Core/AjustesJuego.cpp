@@ -7,30 +7,30 @@
 
 namespace
 {
-	const TCHAR* Seccion = TEXT("/Script/JuegoCarreras.Ajustes");
-	const TCHAR* Claves[] = { TEXT("VolumenGeneral"), TEXT("VolumenMotor"), TEXT("VolumenEfectos"), TEXT("VolumenRadio"), TEXT("Vibracion"),
+	const TCHAR* SeccionAjustes = TEXT("/Script/JuegoCarreras.Ajustes");
+	const TCHAR* ClavesAjustes[] = { TEXT("VolumenGeneral"), TEXT("VolumenMotor"), TEXT("VolumenEfectos"), TEXT("VolumenRadio"), TEXT("Vibracion"),
 		TEXT("Sensibilidad"), TEXT("EscalaHUD"), TEXT("Daltonismo"), TEXT("Desenfoque"), TEXT("MovimientoCamara"), TEXT("AyudaFrenada") };
-	const int32 Defecto[] = { 10, 10, 10, 10, 10, 10, 100, 0, 1, 1, 0 };
-	const int32 Minimo[] = { 0, 0, 0, 0, 0, 5, 80, 0, 0, 0, 0 };
-	const int32 Maximo[] = { 10, 10, 10, 10, 10, 15, 130, 3, 1, 1, 1 };
-	constexpr int32 N = static_cast<int32>(AjustesJuego::EOpcion::Num);
-	static_assert(UE_ARRAY_COUNT(Claves) == N && UE_ARRAY_COUNT(Defecto) == N, "faltan opciones");
+	const int32 DefectoAjustes[] = { 10, 10, 10, 10, 10, 10, 100, 0, 1, 1, 0 };
+	const int32 MinimoAjustes[] = { 0, 0, 0, 0, 0, 5, 80, 0, 0, 0, 0 };
+	const int32 MaximoAjustes[] = { 10, 10, 10, 10, 10, 15, 130, 3, 1, 1, 1 };
+	constexpr int32 NumOpciones = static_cast<int32>(AjustesJuego::EOpcion::Num);
+	static_assert(UE_ARRAY_COUNT(ClavesAjustes) == NumOpciones && UE_ARRAY_COUNT(DefectoAjustes) == NumOpciones, "faltan opciones");
 
-	int32 Valores[N];
-	bool bCargado = false;
+	int32 ValoresAjustes[NumOpciones];
+	bool bAjustesCargados = false;
 
-	void Cargar()
+	void CargarAjustes()
 	{
-		if (bCargado || !GConfig)
+		if (bAjustesCargados || !GConfig)
 		{
 			return;
 		}
-		bCargado = true;
-		for (int32 i = 0; i < N; ++i)
+		bAjustesCargados = true;
+		for (int32 i = 0; i < NumOpciones; ++i)
 		{
-			int32 V = Defecto[i];
-			GConfig->GetInt(Seccion, Claves[i], V, GGameUserSettingsIni);
-			Valores[i] = FMath::Clamp(V, Minimo[i], Maximo[i]);
+			int32 V = DefectoAjustes[i];
+			GConfig->GetInt(SeccionAjustes, ClavesAjustes[i], V, GGameUserSettingsIni);
+			ValoresAjustes[i] = FMath::Clamp(V, MinimoAjustes[i], MaximoAjustes[i]);
 		}
 	}
 }
@@ -39,23 +39,23 @@ namespace AjustesJuego
 {
 	int32 Get(EOpcion O)
 	{
-		Cargar();
-		return bCargado ? Valores[static_cast<int32>(O)] : Defecto[static_cast<int32>(O)];
+		CargarAjustes();
+		return bAjustesCargados ? ValoresAjustes[static_cast<int32>(O)] : DefectoAjustes[static_cast<int32>(O)];
 	}
 
 	void Set(EOpcion O, int32 Valor)
 	{
-		Cargar();
+		CargarAjustes();
 		const int32 i = static_cast<int32>(O);
-		Valores[i] = FMath::Clamp(Valor, Minimo[i], Maximo[i]);
-		GConfig->SetInt(Seccion, Claves[i], Valores[i], GGameUserSettingsIni);
+		ValoresAjustes[i] = FMath::Clamp(Valor, MinimoAjustes[i], MaximoAjustes[i]);
+		GConfig->SetInt(SeccionAjustes, ClavesAjustes[i], ValoresAjustes[i], GGameUserSettingsIni);
 		GConfig->Flush(false, GGameUserSettingsIni);
 	}
 
 	void Rango(EOpcion O, int32& Min, int32& Max)
 	{
-		Min = Minimo[static_cast<int32>(O)];
-		Max = Maximo[static_cast<int32>(O)];
+		Min = MinimoAjustes[static_cast<int32>(O)];
+		Max = MaximoAjustes[static_cast<int32>(O)];
 	}
 
 	float Volumen(EOpcion Canal)

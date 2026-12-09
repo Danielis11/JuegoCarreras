@@ -16,7 +16,7 @@ namespace
 		TEXT("/Game/JuegoCarreras/Neumaticos/Gltf/Object_5.Object_5"),
 		TEXT("/Game/JuegoCarreras/Neumaticos/Gltf/Object_7.Object_7"),
 		TEXT("/Game/JuegoCarreras/Neumaticos/Gltf/Object_8.Object_8") };
-	const FVector CentroPack(-1.5f, 90.9f, 29.f);
+	const FVector CentroPackVista(-1.5f, 90.9f, 29.f);
 
 	void SoloCanal1(FLightingChannels& C)
 	{
@@ -46,7 +46,7 @@ AVistaNeumatico::AVistaNeumatico()
 		{
 			P->SetStaticMesh(Malla.Object);
 		}
-		P->SetRelativeLocation(-CentroPack);
+		P->SetRelativeLocation(-CentroPackVista);
 		P->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		P->SetCastShadow(false);
 		SoloCanal1(P->LightingChannels);
